@@ -1,0 +1,93 @@
+require 'minitest/autorun'
+require 'fileutils'
+require 'open3'
+require 'rbconfig'
+require 'tmpdir'
+
+class JavaHelperFailureTest < Minitest::Test
+  SAVE_WITH_PAUSED_HELPER = <<~RUBY
+    require 'fillable-pdf'
+
+    source = 'test/files/filled-out.pdf'
+    Dir.mktmpdir do |directory|
+      output = File.join(directory, 'output.pdf')
+      File.binwrite(output, 'Previous contents')
+      pdf = FillablePDF.new(source)
+      runtime = pdf.instance_variable_get(:@bridge).instance_variable_get(:@runtime)
+      waiter = runtime.instance_variable_get(:@waiter)
+      bridge = FillablePDF.const_get(:JavaBridge)
+      bridge.send(:remove_const, :REQUEST_TIMEOUT)
+      bridge.const_set(:REQUEST_TIMEOUT, 0.2)
+      begin
+        Process.kill('STOP', waiter.pid)
+        Timeout.timeout(5) { pdf.save_as(output) }
+        raise 'Saving unexpectedly succeeded'
+      rescue FillablePDF::FileOperationError => error
+        raise unless error.message.include?('did not respond in time')
+        raise 'Document stayed open' unless pdf.closed?
+        raise 'Java helper was not reaped' if waiter.alive?
+        puts File.binread(output)
+      ensure
+        Process.kill('KILL', waiter.pid) if waiter.alive?
+      end
+    end
+  RUBY
+
+  def test_requiring_gem_fails_when_loopback_is_unavailable
+    script = <<~RUBY
+      require 'socket'
+      TCPServer.define_singleton_method(:open) { |*| raise Errno::EACCES, 'loopback bind denied' }
+      require 'fillable-pdf'
+    RUBY
+    _, error, status = run_ruby({}, script)
+
+    refute_predicate status, :success?
+    assert_match(/FillablePDF::JavaRuntimeError/, error)
+    assert_match(/loopback bind denied/, error)
+  end
+
+  def test_requiring_gem_times_out_when_java_never_connects
+    skip 'Requires a shell launcher' if File::ALT_SEPARATOR
+
+    Dir.mktmpdir do |java_home|
+      launcher = File.join(java_home, 'bin', 'java')
+      FileUtils.mkdir_p(File.dirname(launcher))
+      File.write(launcher, "#!/bin/sh\nexec sleep 5\n")
+      File.chmod(0o700, launcher)
+
+      assert_startup_times_out(java_home)
+    end
+  end
+
+  def test_saving_times_out_when_java_stops_responding
+    skip 'Process suspension is unavailable' unless Signal.list.key?('STOP')
+
+    output, error, status = run_ruby({}, SAVE_WITH_PAUSED_HELPER)
+
+    assert_predicate status, :success?, error
+    assert_equal "Previous contents\n", output
+  end
+
+  private
+
+  def assert_startup_times_out(java_home)
+    script = <<~RUBY
+      require 'fillable-pdf/java_bridge'
+      runtime = FillablePDF.const_get(:JavaRuntime)
+      runtime.send(:remove_const, :CONNECT_TIMEOUT)
+      runtime.const_set(:CONNECT_TIMEOUT, 0.2)
+      require 'fillable-pdf'
+    RUBY
+    _, error, status = run_ruby({'JAVA_HOME' => java_home}, script)
+
+    refute_predicate status, :success?
+    assert_match(/FillablePDF::JavaRuntimeError/, error)
+    assert_match(/The Java PDF helper did not connect/, error)
+  end
+
+  def run_ruby(environment, script)
+    lib = File.expand_path('../lib', __dir__)
+    environment = {'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil}.merge(environment)
+    Open3.capture3(environment, RbConfig.ruby, '-I', lib, '-e', script)
+  end
+end

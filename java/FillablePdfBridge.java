@@ -43,11 +43,6 @@ public final class FillablePdfBridge {
     }
 
     public static void main(String[] args) throws IOException {
-        if (args.length == 1 && "check".equals(args[0])) {
-            check();
-            return;
-        }
-
         BufferedReader launcher = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         int port = Integer.parseInt(launcher.readLine());
         String token = launcher.readLine();
@@ -69,6 +64,11 @@ public final class FillablePdfBridge {
 
         FillablePdfBridge bridge;
         try {
+            if ("check".equals(open)) {
+                check();
+                reply(output, "ok");
+                return;
+            }
             bridge = new FillablePdfBridge(decode(open));
             reply(output, "ok");
         } catch (Exception error) {
@@ -106,7 +106,6 @@ public final class FillablePdfBridge {
             check.addNewPage();
             PdfAcroForm.getAcroForm(check, true);
         }
-        System.out.println("fillable-pdf ready");
     }
 
     private String[] execute(String command, String[] request) throws CommandError {

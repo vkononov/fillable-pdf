@@ -18,7 +18,8 @@ class JavaRuntimeTest < Minitest::Test
       pdf = FillablePDF.new('test/files/filled-out.pdf')
       puts pdf.field(:first_name)
       bridge = pdf.instance_variable_get(:@bridge)
-      [WeakRef.new(bridge.instance_variable_get(:@io)), bridge.instance_variable_get(:@waiter)]
+      waiter = bridge.instance_variable_get(:@runtime).instance_variable_get(:@waiter)
+      [WeakRef.new(bridge.instance_variable_get(:@io)), waiter]
     end.value
 
     wait_for_collection(socket)

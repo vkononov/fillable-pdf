@@ -280,6 +280,10 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
 
     @closed_fields = field_snapshot
     true
+  rescue FileOperationError
+    raise unless closed?
+
+    true
   ensure
     stop_bridge
   end

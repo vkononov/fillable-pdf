@@ -62,6 +62,24 @@ class PdfErrorTest < PdfTestBase
     assert_raises(FillablePDF::FileOperationError) { @pdf.set_field(:invalid_key, 'Value') }
   end
 
+  def test_closing_a_document_after_helper_exit_preserves_the_application_error
+    runtime = @pdf.instance_variable_get(:@bridge).instance_variable_get(:@runtime)
+    waiter = runtime.instance_variable_get(:@waiter)
+    Process.kill('KILL', waiter.pid)
+
+    assert waiter.join(5), 'Java helper did not exit'
+
+    error = assert_raises(RuntimeError) do
+      begin
+        raise 'Application failed'
+      ensure
+        @pdf.close
+      end
+    end
+
+    assert_equal 'Application failed', error.message
+  end
+
   def test_save_as_into_missing_directory_raises
     missing_path = File.join(Dir.tmpdir, SecureRandom.uuid, 'out.pdf')
 
