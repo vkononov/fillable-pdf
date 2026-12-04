@@ -36,7 +36,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Integer] the number of fields
   #
   def field_count
-    return @closed_fields.size if closed?
+    return @closed_fields.size if @bridge.nil?
 
     @bridge.request('count').first.to_i
   end
@@ -56,7 +56,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def field(key)
-    return closed_field(key).first.dup if closed?
+    return closed_field(key).first.dup if @bridge.nil?
 
     @bridge.request('value', key.to_s).first
   end
@@ -69,7 +69,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def field_type(key)
-    return closed_field(key).last.dup if closed?
+    return closed_field(key).last.dup if @bridge.nil?
 
     @bridge.request('type', key.to_s).first
   end
@@ -80,7 +80,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Hash{Symbol => String}] hash of field keys (as symbols) and values
   #
   def fields
-    return @closed_fields.transform_values { |entry| entry.first.dup } if closed?
+    return @closed_fields.transform_values { |entry| entry.first.dup } if @bridge.nil?
 
     field_snapshot.transform_values(&:first)
   end
@@ -198,7 +198,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Array<Symbol>] array of field names as symbols
   #
   def names
-    return @closed_fields.keys if closed?
+    return @closed_fields.keys if @bridge.nil?
 
     @bridge.request('names').map(&:to_sym)
   end
@@ -276,7 +276,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   # @return [Boolean] true if document is closed
   #
   def close
-    return true if closed? || @bridge.closed?
+    return true if closed?
 
     @closed_fields = field_snapshot
     true
@@ -290,7 +290,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   # @return [Boolean] true if document is closed, false otherwise
   #
   def closed?
-    @bridge.nil?
+    @bridge.nil? || @bridge.closed?
   end
 
   private
@@ -352,7 +352,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def field_snapshot
-    return @closed_fields if closed?
+    return @closed_fields if @bridge.nil?
 
     @bridge.request('fields').each_slice(3).with_object({}) do |(name, value, type), fields|
       fields[name.to_sym] = [value, type]

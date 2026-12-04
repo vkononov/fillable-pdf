@@ -58,8 +58,8 @@ class PdfErrorTest < PdfTestBase
     end
 
     assert_raises(Timeout::Error) { @pdf.set_field(:first_name, 'Updated') }
+    assert_predicate @pdf, :closed?
     assert_raises(FillablePDF::FileOperationError) { @pdf.set_field(:invalid_key, 'Value') }
-    assert @pdf.close
   end
 
   def test_save_as_into_missing_directory_raises
