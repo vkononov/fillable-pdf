@@ -1,4 +1,5 @@
 require 'securerandom'
+require 'timeout'
 require_relative 'support/pdf_test_base'
 
 class PdfErrorTest < PdfTestBase
@@ -42,6 +43,23 @@ class PdfErrorTest < PdfTestBase
 
     assert_predicate @pdf, :any_fields?
     assert_predicate @pdf.field_count, :positive?
+  end
+
+  def test_interrupted_reply_prevents_reusing_the_document
+    pipe = @pdf.instance_variable_get(:@bridge).instance_variable_get(:@io)
+    interrupted = false
+    pipe.define_singleton_method(:gets) do |*args|
+      unless interrupted
+        interrupted = true
+        raise Timeout::Error
+      end
+
+      super(*args)
+    end
+
+    assert_raises(Timeout::Error) { @pdf.set_field(:first_name, 'Updated') }
+    assert_raises(FillablePDF::FileOperationError) { @pdf.set_field(:invalid_key, 'Value') }
+    assert @pdf.close
   end
 
   def test_save_as_into_missing_directory_raises

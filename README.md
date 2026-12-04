@@ -26,10 +26,9 @@ FillablePDF is a Ruby gem for reading, filling, and flattening existing PDF form
 ```mermaid
 flowchart LR
     App[Ruby application] --> Gem[FillablePDF]
-    Gem <-->|Commands and results over pipes| Java[Java helper]
+    Gem <-->|Commands, results, and PDF bytes| Java[Java helper]
     Java --> Engine[iText]
-    Engine --> Output[Temporary PDF]
-    Output -->|Atomic replacement by Ruby| Destination[Destination PDF]
+    Gem -->|Atomic replacement| Destination[Destination PDF]
 ```
 
 The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).

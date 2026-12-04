@@ -276,7 +276,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   # @return [Boolean] true if document is closed
   #
   def close
-    return true if closed?
+    return true if closed? || @bridge.closed?
 
     @closed_fields = field_snapshot
     true
@@ -315,7 +315,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     mode = File.stat(destination).mode & 0o777 if File.exist?(destination)
     temporary = Tempfile.new(['.fillable-pdf-', '.pdf'], File.dirname(destination))
     temporary.binmode
-    finalize(path: temporary.path, flatten: flatten)
+    finalize(output: temporary, flatten: flatten)
     temporary.flush
     temporary.fsync
     temporary.chmod(mode) if mode
@@ -325,9 +325,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     temporary&.close!
   end
 
-  def finalize(path:, flatten:)
+  def finalize(output:, flatten:)
     @closed_fields = field_snapshot
-    @bridge.request('save', path, flatten ? 'true' : 'false')
+    @bridge.request('save', flatten ? 'true' : 'false', output: output)
   rescue StandardError => e
     raise FileOperationError, "Failed to finalize document: #{e.message}"
   ensure

@@ -21,11 +21,8 @@ import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -69,17 +66,22 @@ public final class FillablePdfBridge {
         while ((line = input.readLine()) != null) {
             String[] request = line.split("\t", -1);
             String command = request[0];
+            boolean saving = "save".equals(command);
             try {
                 for (int i = 1; i < request.length; i++) {
                     request[i] = decode(request[i]);
                 }
                 reply(output, "ok", bridge.execute(command, request));
+                if (saving) {
+                    bridge.pdfBytes.writeTo(System.out);
+                    System.out.flush();
+                }
             } catch (CommandError error) {
                 reply(output, error.code, error.getMessage());
             } catch (Exception error) {
                 reply(output, "file", message(error));
             }
-            if ("save".equals(command)) {
+            if (saving) {
                 return;
             }
         }
@@ -93,7 +95,7 @@ public final class FillablePdfBridge {
         System.out.println("fillable-pdf ready");
     }
 
-    private String[] execute(String command, String[] request) throws IOException, CommandError {
+    private String[] execute(String command, String[] request) throws CommandError {
         switch (command) {
             case "count":
                 return new String[] {Integer.toString(fields.size())};
@@ -128,8 +130,8 @@ public final class FillablePdfBridge {
                 setImage(request[1], null, decodeImage(request[2]));
                 break;
             case "save":
-                save(request[1], Boolean.parseBoolean(request[2]));
-                break;
+                save(Boolean.parseBoolean(request[1]));
+                return new String[] {Integer.toString(pdfBytes.size())};
             default:
                 throw new IllegalArgumentException("Unknown PDF helper command");
         }
@@ -209,14 +211,11 @@ public final class FillablePdfBridge {
         }
     }
 
-    private void save(String outputPath, boolean flatten) throws IOException {
+    private void save(boolean flatten) {
         if (flatten) {
             form.flattenFields();
         }
         document.close();
-        try (OutputStream file = Files.newOutputStream(Paths.get(outputPath))) {
-            pdfBytes.writeTo(file);
-        }
     }
 
     private static byte[] decodeImage(String encoded) throws CommandError {
