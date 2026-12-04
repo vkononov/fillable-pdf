@@ -373,6 +373,8 @@ rescue FillablePDF::FileOperationError => e
   puts "File error: #{e.message}"
 rescue FillablePDF::Error => e
   puts "General error: #{e.message}"
+ensure
+  pdf&.close
 end
 ```
 

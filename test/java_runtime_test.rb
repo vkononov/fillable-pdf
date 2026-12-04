@@ -4,6 +4,28 @@ require 'rbconfig'
 require 'tmpdir'
 
 class JavaRuntimeTest < Minitest::Test
+  READ_AND_RELEASE = <<~RUBY
+    def read_pdf
+      pdf = FillablePDF.new('test/files/filled-out.pdf')
+      puts pdf.field(:first_name)
+      pdf.instance_variable_get(:@bridge).instance_variable_get(:@waiter).pid
+    end
+
+    def wait_for_reaping(pid)
+      Timeout.timeout(5) do
+        loop do
+          GC.start
+          Process.kill(0, pid)
+          sleep 0.01
+        end
+      end
+    rescue Errno::ESRCH
+      puts 'Helper reaped'
+    end
+
+    wait_for_reaping(read_pdf)
+  RUBY
+
   def test_requiring_gem_fails_when_java_is_missing
     Dir.mktmpdir do |empty_dir|
       _, error, status = require_gem('JAVA_HOME' => nil, 'PATH' => empty_dir)
@@ -38,6 +60,13 @@ class JavaRuntimeTest < Minitest::Test
 
     assert_predicate status, :success?, error
     assert_equal "Edited\n", output
+  end
+
+  def test_abandoned_document_reaps_its_java_helper
+    output, error, status = require_gem({}, READ_AND_RELEASE)
+
+    assert_predicate status, :success?, error
+    assert_equal "Test\nHelper reaped\n", output
   end
 
   private

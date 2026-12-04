@@ -26,6 +26,11 @@ class FillablePDF
         raise JavaRuntimeError, runtime_error(e.message)
       end
 
+      def spawn(reader)
+        pid = Process.spawn(*command, in: reader, out: File::NULL, err: File::NULL)
+        Process.detach(pid)
+      end
+
       private
 
       def runtime_error(detail)
@@ -38,11 +43,13 @@ class FillablePDF
   class JavaBridge
     LOOPBACK = '127.0.0.1'.freeze
     CONNECT_TIMEOUT = 15
+    AUTHENTICATION_TIMEOUT = 1
     ERROR_CLASSES = {
       'missing' => FieldNotFoundError,
       'invalid' => InvalidArgumentError,
       'file' => FileOperationError
     }.freeze
+    class AuthenticationTimeout < StandardError; end
 
     def initialize(path)
       @lock = Mutex.new
@@ -74,15 +81,29 @@ class FillablePDF
     def connect
       token = SecureRandom.hex(32)
       TCPServer.open(LOOPBACK, 0) do |server|
-        @process = IO.popen([*JavaRuntime.command, {out: File::NULL, err: File::NULL}], 'wb')
-        @process.puts(server.addr[1], token)
-        @process.flush
+        launch_helper(server.addr[1], token)
         Timeout.timeout(CONNECT_TIMEOUT, FileOperationError, 'The Java PDF helper did not connect') do
-          @io = server.accept
-          @io.binmode
-          raise FileOperationError, 'The Java PDF helper failed authentication' unless @io.read(token.size) == token
+          authenticate(server.accept, token) until @io
         end
       end
+    end
+
+    def launch_helper(port, token)
+      IO.pipe do |reader, writer|
+        Thread.handle_interrupt(Exception => :never) { @waiter = JavaRuntime.spawn(reader) }
+        reader.close
+        writer.puts(port, token)
+      end
+    end
+
+    def authenticate(connection, token)
+      connection.binmode
+      candidate = Timeout.timeout(AUTHENTICATION_TIMEOUT, AuthenticationTimeout) { connection.read(token.bytesize) }
+      @io = connection if candidate == token
+    rescue AuthenticationTimeout, IOError, SystemCallError
+      nil
+    ensure
+      connection.close unless @io.equal?(connection)
     end
 
     # Base64 keeps tabs and line breaks in field data separate from the protocol.
@@ -129,7 +150,7 @@ class FillablePDF
     end
 
     def abort_exchange
-      Process.kill('KILL', @process.pid) if @process && !@process.closed?
+      Process.kill('KILL', @waiter.pid) if @waiter&.alive?
     rescue Errno::ESRCH
       nil
     ensure
@@ -139,7 +160,7 @@ class FillablePDF
     def disconnect
       @io.close unless closed?
     ensure
-      @process.close if @process && !@process.closed?
+      @waiter&.join
     end
   end
 
