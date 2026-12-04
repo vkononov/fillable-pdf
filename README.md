@@ -329,7 +329,7 @@ An instance of `FillablePDF` has the following methods at its disposal:
 
     **NOTE:** Saving the file automatically closes the input file, so you would need to reinitialize the `FillablePDF` class before making any more changes or saving another copy.
 
-    Field names and counts remain available after saving or closing. Field values and types remain available when the encoded snapshot is at most 1 MiB. Read values and types from larger forms while the document is open.
+    Field names and counts remain available after saving or closing. Field values and types remain available if all fields can be read and the encoded snapshot is at most 1 MiB. Read individual fields while the document is open if the form contains unreadable fields or exceeds the snapshot limit.
 
 * `save_as!(file_path, flatten: false)`
     *Saves the filled out PDF document in a given path and flattens it if requested. Raises an error if the path matches the current file (use save() instead).*

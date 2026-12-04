@@ -1,6 +1,8 @@
 require_relative 'support/pdf_test_base'
 
 class PdfFieldSnapshotTest < PdfTestBase
+  UNREADABLE_FIELD_PDF = 'test/files/unreadable-field-value.pdf'.freeze
+
   def test_close_discards_an_oversized_field_value
     names = @pdf.names
     @pdf.set_field(:first_name, 'a' * 1_100_000, generate_appearance: false)
@@ -28,7 +30,38 @@ class PdfFieldSnapshotTest < PdfTestBase
     reopened&.close
   end
 
+  def test_save_succeeds_when_an_untouched_field_value_cannot_be_read
+    pdf = FillablePDF.new(UNREADABLE_FIELD_PDF)
+    pdf.set_field(:first_name, 'Edited')
+    pdf.save_as(@tmp)
+
+    assert_closed_with_unreadable_fields(pdf)
+    reopened = FillablePDF.new(@tmp)
+
+    assert_equal 'Edited', reopened.field(:first_name)
+    assert_raises(FillablePDF::FileOperationError) { reopened.field(:last_name) }
+  ensure
+    pdf&.close
+    reopened&.close
+  end
+
+  def test_close_succeeds_when_a_field_value_cannot_be_read
+    pdf = FillablePDF.new(UNREADABLE_FIELD_PDF)
+
+    assert pdf.close
+    assert_closed_with_unreadable_fields(pdf)
+  ensure
+    pdf&.close
+  end
+
   private
+
+  def assert_closed_with_unreadable_fields(pdf)
+    assert_predicate pdf, :closed?
+    assert_equal %i[first_name last_name], pdf.names.sort
+    assert_equal 2, pdf.field_count
+    assert_raises(FillablePDF::FileOperationError) { pdf.fields }
+  end
 
   def assert_field_metadata(names)
     assert_equal names, @pdf.names

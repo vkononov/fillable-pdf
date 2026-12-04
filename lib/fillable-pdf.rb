@@ -359,13 +359,22 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def cache_closed_fields
-    entries = @bridge.snapshot
-    if entries == [nil]
+    entries = closed_field_entries
+    if entries
+      @closed_fields = unpack_fields(entries)
+    else
       @closed_names = names
       @closed_fields = nil
-    else
-      @closed_fields = unpack_fields(entries)
     end
+  end
+
+  def closed_field_entries
+    entries = @bridge.snapshot
+    entries unless entries == [nil]
+  rescue FileOperationError
+    raise if closed?
+
+    nil
   end
 
   def unpack_fields(entries)
@@ -375,7 +384,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def closed_fields
-    @closed_fields || raise(FileOperationError, 'Closed PDF field data exceeded the snapshot limit')
+    @closed_fields || raise(FileOperationError, 'Closed PDF field values and types are unavailable')
   end
 
   def closed_field(key)
