@@ -79,7 +79,7 @@ public final class FillablePdfBridge {
             } catch (Exception error) {
                 reply(output, "file", message(error));
             }
-            if ("save".equals(command) || "close".equals(command)) {
+            if ("save".equals(command)) {
                 return;
             }
         }
@@ -129,9 +129,6 @@ public final class FillablePdfBridge {
                 break;
             case "save":
                 save(request[1], Boolean.parseBoolean(request[2]));
-                break;
-            case "close":
-                document.close();
                 break;
             default:
                 throw new IllegalArgumentException("Unknown PDF helper command");

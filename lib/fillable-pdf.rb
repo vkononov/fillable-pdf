@@ -279,7 +279,6 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     return true if closed?
 
     @closed_fields = field_snapshot
-    @bridge.request('close')
     true
   ensure
     stop_bridge

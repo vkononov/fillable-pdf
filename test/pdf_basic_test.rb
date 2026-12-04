@@ -47,8 +47,12 @@ class PdfBasicTest < PdfTestBase
     assert_includes @pdf.values, 'Test'
   end
 
-  def test_that_a_file_can_be_closed
+  def test_close_discards_unsaved_edits_and_keeps_field_values_readable
+    @pdf.set_field(:first_name, 'Unsaved')
+
     assert @pdf.close
+    assert_equal 'Unsaved', @pdf.field(:first_name)
+    assert FileUtils.compare_file(@original_pdf, @temp_pdf.path)
   end
 
   def test_open_encrypted_pdf
