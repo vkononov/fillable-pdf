@@ -130,8 +130,7 @@ class FillablePDF
       raise FileOperationError, 'The Java PDF helper ended unexpectedly' unless reply&.end_with?("\n")
 
       status, *tokens = reply.sub(/\r?\n\z/, '').split("\t", -1)
-      values = tokens.map { |token| token.unpack1('m0').force_encoding(Encoding::UTF_8) unless token == '-' }
-      [status, values]
+      [status, tokens.map { |token| token.unpack1('m0').force_encoding(Encoding::UTF_8) unless token == '-' }]
     end
 
     def raise_helper_error(status, message)
@@ -158,8 +157,10 @@ class FillablePDF
     end
 
     def disconnect
-      @io.close unless closed?
+      # Send EOF even if a forked child still holds the socket.
+      @io.close_write unless closed?
     ensure
+      @io.close unless closed?
       @waiter&.join
     end
   end

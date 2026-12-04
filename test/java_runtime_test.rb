@@ -27,6 +27,31 @@ class JavaRuntimeTest < Minitest::Test
     puts 'Helper reaped'
   RUBY
 
+  CLOSE_AFTER_FORK = <<~RUBY
+    pdf = FillablePDF.new('test/files/filled-out.pdf')
+    IO.pipe do |reader, writer|
+      child = fork do
+        writer.close
+        reader.read
+      end
+      reader.close
+      begin
+        Timeout.timeout(5) { pdf.close }
+      ensure
+        writer.close
+        Process.wait(child)
+      end
+    end
+  RUBY
+
+  SAVE_UNDER_HOME = <<~RUBY
+    pdf = FillablePDF.new('test/files/filled-out.pdf')
+    pdf.set_field(:first_name, 'Saved').save_as('~/link/../output.pdf')
+    reopened = FillablePDF.new(File.join(Dir.home, 'actual', 'output.pdf'))
+    puts reopened.field(:first_name)
+    reopened.close
+  RUBY
+
   def test_requiring_gem_fails_when_java_is_missing
     Dir.mktmpdir do |empty_dir|
       _, error, status = require_gem('JAVA_HOME' => nil, 'PATH' => empty_dir)
@@ -68,6 +93,27 @@ class JavaRuntimeTest < Minitest::Test
 
     assert_predicate status, :success?, error
     assert_equal "Test\nHelper reaped\n", output
+  end
+
+  def test_close_finishes_while_a_forked_child_is_still_running
+    skip 'Process forking is unavailable' unless Process.respond_to?(:fork)
+
+    _, error, status = require_gem({}, CLOSE_AFTER_FORK)
+
+    assert_predicate status, :success?, error
+  end
+
+  def test_save_as_expands_home_before_resolving_symlinks
+    Dir.mktmpdir do |directory|
+      Dir.mkdir(File.join(directory, 'actual'))
+      Dir.mkdir(File.join(directory, 'actual', 'nested'))
+      File.symlink(File.join('actual', 'nested'), File.join(directory, 'link'))
+
+      output, error, status = require_gem({'HOME' => directory}, SAVE_UNDER_HOME)
+
+      assert_predicate status, :success?, error
+      assert_equal "Saved\n", output
+    end
   end
 
   private

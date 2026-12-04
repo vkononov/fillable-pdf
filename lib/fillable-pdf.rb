@@ -315,7 +315,8 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def destination_path(file_path)
-    path = file_path.to_s
+    home_prefix = File::ALT_SEPARATOR ? %r{\A~[^/\\]*} : %r{\A~[^/]*}
+    path = file_path.to_s.sub(home_prefix) { |home| File.expand_path(home) }
     return File.realpath(path) if File.exist?(path) || File.symlink?(path)
 
     File.join(File.realpath(File.dirname(path)), File.basename(path))
