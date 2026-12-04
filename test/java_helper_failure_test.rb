@@ -5,6 +5,17 @@ require 'rbconfig'
 require 'tmpdir'
 
 class JavaHelperFailureTest < Minitest::Test
+  STARTUP_WITH_EXITED_HELPER = <<~RUBY
+    module WaitForLauncherExit
+      def detach(pid)
+        super.tap(&:join)
+      end
+    end
+
+    Process.singleton_class.prepend(WaitForLauncherExit)
+    require 'fillable-pdf'
+  RUBY
+
   SAVE_WITH_PAUSED_HELPER = <<~RUBY
     require 'fillable-pdf'
 
@@ -54,7 +65,7 @@ class JavaHelperFailureTest < Minitest::Test
 
   def test_requiring_gem_reports_when_java_exits_before_connecting
     with_java_launcher('exit 2') do |java_home|
-      _, error, status = run_ruby({'JAVA_HOME' => java_home}, "require 'fillable-pdf'")
+      _, error, status = run_ruby({'JAVA_HOME' => java_home}, STARTUP_WITH_EXITED_HELPER)
 
       refute_predicate status, :success?
       assert_match(/FillablePDF::JavaRuntimeError/, error)

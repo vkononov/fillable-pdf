@@ -115,9 +115,9 @@ class FillablePDF
 
     def launch_helper(port, token)
       IO.pipe do |reader, writer|
-        Thread.handle_interrupt(Exception => :never) { @waiter = JavaHelpers.spawn(reader) }
-        reader.close
         writer.puts(port, token)
+        writer.close
+        Thread.handle_interrupt(Exception => :never) { @waiter = JavaHelpers.spawn(reader) }
       end
     end
 

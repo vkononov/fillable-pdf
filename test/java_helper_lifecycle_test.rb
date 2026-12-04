@@ -27,11 +27,13 @@ class JavaHelperLifecycleTest < Minitest::Test
     start = Queue.new
     attempts = Array.new(2) do
       Thread.new do
-        start.pop
-        FillablePDF.new(source)
-      rescue FillablePDF::HelperLimitError => error
-        puts error.message
-        nil
+        begin
+          start.pop
+          FillablePDF.new(source)
+        rescue FillablePDF::HelperLimitError => error
+          puts error.message
+          nil
+        end
       end
     end
     2.times { start << true }
