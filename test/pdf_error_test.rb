@@ -1,3 +1,4 @@
+require 'securerandom'
 require_relative 'support/pdf_test_base'
 
 class PdfErrorTest < PdfTestBase

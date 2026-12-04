@@ -1,32 +1,22 @@
-require_relative 'fillable-pdf/itext'
-require_relative 'fillable-pdf/suppress_warnings'
+require_relative 'fillable-pdf/java_bridge'
 require_relative 'fillable-pdf/field'
-require_relative 'fillable-pdf/errors'
-require 'base64'
-require 'securerandom'
-require 'tmpdir'
 require 'tempfile'
 
 class FillablePDF # rubocop:disable Metrics/ClassLength
-  include SuppressWarnings
-
+  JavaBridge.verify_runtime!
   ##
   # Opens a given fillable-pdf PDF file and prepares it for modification.
   #
   #   @param [String|Symbol] file_path the name of the PDF file or file path
   #   @raise [FileOperationError] if the file is not found or cannot be opened
   #
-  def initialize(file_path) # rubocop:disable Metrics/MethodLength
+  def initialize(file_path)
     raise FileOperationError, "File <#{file_path}> is not found" unless File.exist?(file_path)
+
     @file_path = file_path
-    @closed = false
+    @closed_fields = {}
     begin
-      @byte_stream = ITEXT::ByteArrayOutputStream.new
-      @pdf_reader = ITEXT::PdfReader.new @file_path.to_s
-      @pdf_writer = ITEXT::PdfWriter.new @byte_stream
-      @pdf_doc = ITEXT::PdfDocument.new @pdf_reader, @pdf_writer
-      @pdf_form = ITEXT::PdfAcroForm.getAcroForm(@pdf_doc, true)
-      @form_fields = @pdf_form.getAllFormFields
+      @bridge = JavaBridge.new(File.expand_path(file_path))
     rescue StandardError => e
       handle_pdf_open_error(e)
     end
@@ -47,7 +37,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Integer] the number of fields
   #
   def field_count
-    @form_fields.size
+    return @closed_fields.size if closed?
+
+    @bridge.request('count').first.to_i
   end
 
   ##
@@ -65,9 +57,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def field(key)
-    pdf_field(key).getValueAsString
-  rescue NoMethodError
-    raise FieldNotFoundError, "Unknown key name `#{key}'"
+    return closed_field(key).first if closed?
+
+    @bridge.request('value', key.to_s).first
   end
 
   ##
@@ -78,7 +70,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def field_type(key)
-    pdf_field(key).getFormType&.toString
+    return closed_field(key).last if closed?
+
+    @bridge.request('type', key.to_s).first
   end
 
   ##
@@ -87,13 +81,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Hash{Symbol => String}] hash of field keys (as symbols) and values
   #
   def fields
-    iterator = @form_fields.keySet.iterator
-    map = {}
-    while iterator.hasNext
-      key = iterator.next.toString
-      map[key.to_sym] = field(key)
-    end
-    map
+    field_snapshot.transform_values(&:first)
   end
 
   ##
@@ -109,14 +97,12 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   def set_field(key, value, generate_appearance: nil)
     ensure_document_open
     validate_input(key, value)
-    field = pdf_field(key)
-
-    if generate_appearance.nil?
-      field.setValue(value.to_s)
-    else
-      field.setValue(value.to_s, generate_appearance)
+    unless [nil, true, false].include?(generate_appearance)
+      raise InvalidArgumentError, 'Generate appearance must be true, false, or nil'
     end
 
+    appearance = generate_appearance.nil? ? 'default' : generate_appearance.to_s
+    @bridge.request('set', key.to_s, value.to_s, appearance)
     self
   end
 
@@ -129,44 +115,13 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @param [String|Symbol] key the field name
   #   @param [String|Symbol] file_path the name of the image file or image path
   #   @return [self] returns self for method chaining
-  #   @raise [FileOperationError] if the image file is not found or the field has no visible area
-  #   @raise [FieldNotFoundError] if the field does not exist
+  #   @raise [FileOperationError] if the image file or field cannot be used
   #
-  def set_image(key, file_path) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+  def set_image(key, file_path)
     ensure_document_open
     raise FileOperationError, "File <#{file_path}> is not found" unless File.exist?(file_path)
 
-    begin
-      widget_dict, orig_rect, border_width = image_placement(key)
-
-      bounding_rectangle = ITEXT::Rectangle.new(
-        orig_rect.getWidth - (border_width * 2),
-        orig_rect.getHeight - (border_width * 2)
-      )
-
-      pdf_form_x_object = ITEXT::PdfFormXObject.new(bounding_rectangle)
-      canvas = ITEXT::Canvas.new(pdf_form_x_object, @pdf_doc)
-      image = ITEXT::Image.new(ITEXT::ImageDataFactory.create(file_path.to_s))
-                          .setAutoScale(true)
-                          .setHorizontalAlignment(ITEXT::HorizontalAlignment.CENTER)
-      container = ITEXT::Div.new
-                            .setMargin(border_width).add(image)
-                            .setVerticalAlignment(ITEXT::VerticalAlignment.MIDDLE)
-                            .setFillAvailableArea(true)
-      canvas.add(container)
-      canvas.close
-
-      pdf_dict = ITEXT::PdfDictionary.new
-      widget_dict.put(ITEXT::PdfName.AP, pdf_dict)
-      pdf_dict.put(ITEXT::PdfName.N, pdf_form_x_object.getPdfObject)
-      widget_dict.setModified
-    rescue FileOperationError
-      raise
-    rescue StandardError => e
-      raise FileOperationError, "Failed to set image for field '#{key}': #{e.message}"
-    end
-
-    self
+    place_image('image', key, File.expand_path(file_path))
   end
 
   ##
@@ -179,22 +134,15 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @param [String] base64_image_data base64 encoded image data
   #   @return [self] returns self for method chaining
   #   @raise [InvalidArgumentError] if the base64 data is invalid
-  #   @raise [FieldNotFoundError] if the field does not exist
+  #   @raise [FileOperationError] if the image data or field cannot be used
   #
   def set_image_base64(key, base64_image_data)
     ensure_document_open
-    tmp_file = "#{Dir.tmpdir}/#{SecureRandom.uuid}"
-    begin
-      decoded_data = Base64.strict_decode64(base64_image_data)
-      File.binwrite(tmp_file, decoded_data)
-      set_image(key, tmp_file)
-    rescue ArgumentError => e
-      raise InvalidArgumentError, "Invalid base64 data: #{e.message}"
-    ensure
-      FileUtils.rm_f(tmp_file)
+    unless base64_image_data.is_a?(String) && base64_image_data.ascii_only?
+      raise InvalidArgumentError, 'Invalid base64 data'
     end
 
-    self
+    place_image('image_base64', key, base64_image_data)
   end
 
   ##
@@ -221,27 +169,13 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #   @raise [InvalidArgumentError] if the new field name already exists
   #
-  def rename_field(old_key, new_key) # rubocop:disable Metrics/MethodLength
+  def rename_field(old_key, new_key)
     ensure_document_open
     validate_field_name(old_key)
     validate_field_name(new_key)
-
-    old_key = old_key.to_s
-    new_key = new_key.to_s
-
-    raise FieldNotFoundError, "Field `#{old_key}` not found" unless @form_fields.containsKey(old_key)
-    raise InvalidArgumentError, "Field name `#{new_key}` already exists" if @form_fields.containsKey(new_key)
-
-    field = pdf_field(old_key)
-    field.setFieldName(new_key)
-
-    @form_fields.remove(old_key)
-    @form_fields.put(new_key, field)
-
+    @bridge.request('rename', old_key.to_s, new_key.to_s)
     self
-  rescue FieldNotFoundError, InvalidArgumentError
-    raise
-  rescue StandardError => e
+  rescue FileOperationError => e
     raise FileOperationError, "Unable to rename field `#{old_key}` to `#{new_key}`: #{e.message}"
   end
 
@@ -255,11 +189,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   def remove_field(key)
     ensure_document_open
     validate_field_name(key)
-    raise FieldNotFoundError, "Unknown key name `#{key}'" unless @form_fields.containsKey(key.to_s)
-
-    @pdf_form.removeField(key.to_s)
-    @form_fields.remove(key.to_s)
-
+    @bridge.request('remove', key.to_s)
     self
   end
 
@@ -269,10 +199,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Array<Symbol>] array of field names as symbols
   #
   def names
-    iterator = @form_fields.keySet.iterator
-    set = []
-    set << iterator.next.toString.to_sym while iterator.hasNext
-    set
+    return @closed_fields.keys if closed?
+
+    @bridge.request('names').map(&:to_sym)
   end
 
   ##
@@ -281,10 +210,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Array<String>] array of field values
   #
   def values
-    iterator = @form_fields.keySet.iterator
-    set = []
-    set << field(iterator.next.toString) while iterator.hasNext
-    set
+    fields.values
   end
 
   ##
@@ -349,12 +275,14 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   # @return [Boolean] true if document is closed
   #
-  def close # rubocop:disable Naming/PredicateMethod
+  def close
     return true if closed?
 
-    @pdf_doc.close
-    @closed = true
+    @closed_fields = field_snapshot
+    @bridge.request('close')
     true
+  ensure
+    stop_bridge
   end
 
   ##
@@ -363,10 +291,17 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   # @return [Boolean] true if document is closed, false otherwise
   #
   def closed?
-    @closed ||= false
+    @bridge.nil?
   end
 
   private
+
+  def place_image(command, key, data)
+    @bridge.request(command, key.to_s, data)
+    self
+  rescue FieldNotFoundError => e
+    raise FileOperationError, "Failed to set image for field '#{key}': #{e.message}"
+  end
 
   def same_source_file?(file_path)
     File.expand_path(@file_path.to_s) == File.expand_path(file_path.to_s) ||
@@ -381,7 +316,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     mode = File.stat(destination).mode & 0o777 if File.exist?(destination)
     temporary = Tempfile.new(['.fillable-pdf-', '.pdf'], File.dirname(destination))
     temporary.binmode
-    temporary.write(finalize(flatten: flatten))
+    finalize(path: temporary.path, flatten: flatten)
     temporary.flush
     temporary.fsync
     temporary.chmod(mode) if mode
@@ -391,38 +326,33 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     temporary&.close!
   end
 
-  ##
-  # Writes the contents of the modified fields to the previously opened PDF file.
-  #
-  #   @param [Boolean] flatten true if PDF should be flattened, false otherwise
-  #   @return [Java::byte[]] byte array of the PDF document
-  #
-  def finalize(flatten: false)
-    @pdf_form.flattenFields if flatten
-    close
-    @byte_stream.toByteArray
+  def finalize(path:, flatten:)
+    @closed_fields = field_snapshot
+    @bridge.request('save', path, flatten ? 'true' : 'false')
   rescue StandardError => e
     raise FileOperationError, "Failed to finalize document: #{e.message}"
+  ensure
+    stop_bridge
   end
 
-  def pdf_field(key)
-    field = @form_fields.get(key.to_s)
-    raise FieldNotFoundError, "Unknown key name `#{key}'" if field.nil?
-    field
+  def stop_bridge
+    @bridge&.close
+  ensure
+    @bridge = nil
   end
 
-  # Dictionary, rectangle and border width of the field's first widget, falling
-  # back to the field itself when it has no widget annotations.
-  def image_placement(key)
-    field = pdf_field(key)
-    widgets = field.getWidgets
-    widget = widgets.isEmpty ? nil : widgets.get(0)
-    widget_dict = suppress_warnings { (widget || field).getPdfObject }
-    rect = widget_dict.getAsRectangle(ITEXT::PdfName.Rect)
-    raise FileOperationError, "Field '#{key}' has no visible area to place an image in" if rect.nil?
+  def field_snapshot
+    return @closed_fields if closed?
 
-    border_style = widget&.getBorderStyle
-    [widget_dict, rect, border_style.nil? ? 0 : border_style.getWidth]
+    @bridge.request('fields').each_slice(3).with_object({}) do |(name, value, type), fields|
+      fields[name.to_sym] = [value, type]
+    end
+  end
+
+  def closed_field(key)
+    @closed_fields.fetch(key.to_s.to_sym) do
+      raise FieldNotFoundError, "Unknown key name `#{key}'"
+    end
   end
 
   def validate_input(key, value)

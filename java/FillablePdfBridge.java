@@ -1,0 +1,263 @@
+import com.itextpdf.forms.PdfAcroForm;
+import com.itextpdf.forms.fields.PdfFormField;
+import com.itextpdf.io.image.ImageDataFactory;
+import com.itextpdf.kernel.geom.Rectangle;
+import com.itextpdf.kernel.pdf.PdfDictionary;
+import com.itextpdf.kernel.pdf.PdfDocument;
+import com.itextpdf.kernel.pdf.PdfName;
+import com.itextpdf.kernel.pdf.PdfNumber;
+import com.itextpdf.kernel.pdf.PdfReader;
+import com.itextpdf.kernel.pdf.PdfWriter;
+import com.itextpdf.kernel.pdf.annot.PdfWidgetAnnotation;
+import com.itextpdf.kernel.pdf.xobject.PdfFormXObject;
+import com.itextpdf.layout.Canvas;
+import com.itextpdf.layout.element.Div;
+import com.itextpdf.layout.element.Image;
+import com.itextpdf.layout.properties.HorizontalAlignment;
+import com.itextpdf.layout.properties.VerticalAlignment;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+
+public final class FillablePdfBridge {
+    private final PdfDocument document;
+    private final ByteArrayOutputStream pdfBytes = new ByteArrayOutputStream();
+    private final PdfAcroForm form;
+    private final Map<String, PdfFormField> fields;
+
+    private FillablePdfBridge(String inputPath) throws IOException {
+        document = new PdfDocument(new PdfReader(inputPath), new PdfWriter(pdfBytes));
+        form = PdfAcroForm.getAcroForm(document, true);
+        fields = form.getAllFormFields();
+    }
+
+    public static void main(String[] args) throws IOException {
+        if (args.length == 1 && "check".equals(args[0])) {
+            check();
+            return;
+        }
+
+        BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        BufferedWriter output = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8));
+        String open = input.readLine();
+        if (open == null) {
+            return;
+        }
+
+        FillablePdfBridge bridge;
+        try {
+            bridge = new FillablePdfBridge(decode(open));
+            reply(output, "ok");
+        } catch (Exception error) {
+            reply(output, "file", message(error));
+            return;
+        }
+
+        String line;
+        while ((line = input.readLine()) != null) {
+            String[] request = line.split("\t", -1);
+            String command = request[0];
+            try {
+                for (int i = 1; i < request.length; i++) {
+                    request[i] = decode(request[i]);
+                }
+                reply(output, "ok", bridge.execute(command, request));
+            } catch (CommandError error) {
+                reply(output, error.code, error.getMessage());
+            } catch (Exception error) {
+                reply(output, "file", message(error));
+            }
+            if ("save".equals(command) || "close".equals(command)) {
+                return;
+            }
+        }
+    }
+
+    private static void check() {
+        try (PdfDocument check = new PdfDocument(new PdfWriter(new ByteArrayOutputStream()))) {
+            check.addNewPage();
+            PdfAcroForm.getAcroForm(check, true);
+        }
+        System.out.println("fillable-pdf ready");
+    }
+
+    private String[] execute(String command, String[] request) throws IOException, CommandError {
+        switch (command) {
+            case "count":
+                return new String[] {Integer.toString(fields.size())};
+            case "fields":
+                return snapshot();
+            case "names":
+                return fields.keySet().toArray(new String[0]);
+            case "value":
+                return new String[] {field(request[1]).getValueAsString()};
+            case "type":
+                return new String[] {type(field(request[1]))};
+            case "set":
+                PdfFormField field = field(request[1]);
+                if ("default".equals(request[3])) {
+                    field.setValue(request[2]);
+                } else {
+                    field.setValue(request[2], Boolean.parseBoolean(request[3]));
+                }
+                break;
+            case "rename":
+                rename(request[1], request[2]);
+                break;
+            case "remove":
+                field(request[1]);
+                form.removeField(request[1]);
+                fields.remove(request[1]);
+                break;
+            case "image":
+                setImage(request[1], request[2], null);
+                break;
+            case "image_base64":
+                setImage(request[1], null, decodeImage(request[2]));
+                break;
+            case "save":
+                save(request[1], Boolean.parseBoolean(request[2]));
+                break;
+            case "close":
+                document.close();
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown PDF helper command");
+        }
+        return new String[0];
+    }
+
+    private String[] snapshot() {
+        List<String> snapshot = new ArrayList<>();
+        for (Map.Entry<String, PdfFormField> entry : fields.entrySet()) {
+            snapshot.add(entry.getKey());
+            snapshot.add(entry.getValue().getValueAsString());
+            snapshot.add(type(entry.getValue()));
+        }
+        return snapshot.toArray(new String[0]);
+    }
+
+    private static String type(PdfFormField field) {
+        PdfName type = field.getFormType();
+        return type == null ? null : type.toString();
+    }
+
+    private PdfFormField field(String name) throws CommandError {
+        PdfFormField field = fields.get(name);
+        if (field == null) {
+            throw new CommandError("missing", "Unknown key name `" + name + "'");
+        }
+        return field;
+    }
+
+    private void rename(String oldName, String newName) throws CommandError {
+        if (!fields.containsKey(oldName)) {
+            throw new CommandError("missing", "Field `" + oldName + "` not found");
+        }
+        if (fields.containsKey(newName)) {
+            throw new CommandError("invalid", "Field name `" + newName + "` already exists");
+        }
+        PdfFormField field = fields.get(oldName);
+        field.setFieldName(newName);
+        fields.remove(oldName);
+        fields.put(newName, field);
+    }
+
+    private void setImage(String name, String path, byte[] data) throws CommandError {
+        try {
+            PdfFormField field = field(name);
+            List<PdfWidgetAnnotation> widgets = field.getWidgets();
+            PdfWidgetAnnotation widget = widgets.isEmpty() ? null : widgets.get(0);
+            PdfDictionary target = widget == null ? field.getPdfObject() : widget.getPdfObject();
+            Rectangle rect = target.getAsRectangle(PdfName.Rect);
+            if (rect == null) {
+                throw new CommandError("file", "Field '" + name + "' has no visible area to place an image in");
+            }
+
+            PdfDictionary border = widget == null ? null : widget.getBorderStyle();
+            PdfNumber borderWidth = border == null ? null : border.getAsNumber(PdfName.W);
+            float width = borderWidth == null ? 0 : borderWidth.floatValue();
+            Rectangle bounds = new Rectangle(rect.getWidth() - 2 * width, rect.getHeight() - 2 * width);
+            PdfFormXObject appearance = new PdfFormXObject(bounds);
+            Image image = new Image(path == null ? ImageDataFactory.create(data) : ImageDataFactory.create(path))
+                    .setAutoScale(true)
+                    .setHorizontalAlignment(HorizontalAlignment.CENTER);
+            Div container = new Div().setMargin(width).add(image)
+                    .setVerticalAlignment(VerticalAlignment.MIDDLE)
+                    .setFillAvailableArea(true);
+            Canvas canvas = new Canvas(appearance, document);
+            canvas.add(container);
+            canvas.close();
+
+            PdfDictionary appearances = new PdfDictionary();
+            appearances.put(PdfName.N, appearance.getPdfObject());
+            target.put(PdfName.AP, appearances);
+            target.setModified();
+        } catch (CommandError error) {
+            throw error;
+        } catch (Exception error) {
+            throw new CommandError("file", "Failed to set image for field '" + name + "': " + message(error));
+        }
+    }
+
+    private void save(String outputPath, boolean flatten) throws IOException {
+        if (flatten) {
+            form.flattenFields();
+        }
+        document.close();
+        try (OutputStream file = Files.newOutputStream(Paths.get(outputPath))) {
+            pdfBytes.writeTo(file);
+        }
+    }
+
+    private static byte[] decodeImage(String encoded) throws CommandError {
+        try {
+            byte[] data = Base64.getDecoder().decode(encoded);
+            if (Base64.getEncoder().encodeToString(data).equals(encoded)) {
+                return data;
+            }
+        } catch (IllegalArgumentException error) {
+            throw new CommandError("invalid", "Invalid base64 data");
+        }
+        throw new CommandError("invalid", "Invalid base64 data");
+    }
+
+    private static String decode(String value) {
+        return new String(Base64.getDecoder().decode(value), StandardCharsets.UTF_8);
+    }
+
+    private static void reply(BufferedWriter output, String status, String... values) throws IOException {
+        output.write(status);
+        for (String value : values) {
+            output.write('\t');
+            output.write(value == null ? "-" : Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8)));
+        }
+        output.newLine();
+        output.flush();
+    }
+
+    private static String message(Exception error) {
+        return error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+    }
+
+    private static final class CommandError extends Exception {
+        private final String code;
+
+        private CommandError(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+}

@@ -11,7 +11,7 @@ class PdfImageTest < PdfTestBase
 
   def test_set_image_base64_with_tempfile
     Tempfile.create(['image', '.png']) do |_temp|
-      image_data = Base64.strict_encode64(File.read('test/files/signature.png'))
+      image_data = [File.binread('test/files/signature.png')].pack('m0')
       @pdf.set_image_base64(:signature, image_data)
 
       assert @pdf.set_image_base64(:signature, image_data)
@@ -59,25 +59,23 @@ class PdfImageTest < PdfTestBase
   end
 
   def test_set_image_raises_when_field_has_no_rectangle
-    widget_dict(:signature).remove(FillablePDF::ITEXT::PdfName.Rect)
+    pdf = FillablePDF.new('test/files/image-field-edge-cases.pdf')
 
     err = assert_raises FillablePDF::FileOperationError do
-      @pdf.set_image(:signature, 'test/files/signature.png')
+      pdf.set_image(:signature, 'test/files/signature.png')
     end
     assert_match 'no visible area', err.message
+  ensure
+    pdf&.close
   end
 
   def test_set_image_works_when_field_has_no_widget_annotation
-    field = @pdf.send(:pdf_field, :photo)
-    field.getPdfObject.remove(FillablePDF::ITEXT::PdfName.Subtype)
+    pdf = FillablePDF.new('test/files/image-field-edge-cases.pdf')
+    pdf.set_image(:photo, 'test/files/signature.png')
+    pdf.save_as(@tmp)
 
-    assert_predicate field.getWidgets, :isEmpty
-    assert @pdf.set_image(:photo, 'test/files/signature.png')
-  end
-
-  private
-
-  def widget_dict(key)
-    @pdf.send(:pdf_field, key).getWidgets.get(0).getPdfObject
+    assert_operator File.size(@tmp), :positive?
+  ensure
+    pdf&.close
   end
 end
