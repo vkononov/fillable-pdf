@@ -47,15 +47,18 @@ class JavaHelperFailureTest < Minitest::Test
   end
 
   def test_requiring_gem_times_out_when_java_never_connects
-    skip 'Requires a shell launcher' if File::ALT_SEPARATOR
-
-    Dir.mktmpdir do |java_home|
-      launcher = File.join(java_home, 'bin', 'java')
-      FileUtils.mkdir_p(File.dirname(launcher))
-      File.write(launcher, "#!/bin/sh\nexec sleep 5\n")
-      File.chmod(0o700, launcher)
-
+    with_java_launcher('exec sleep 5') do |java_home|
       assert_startup_times_out(java_home)
+    end
+  end
+
+  def test_requiring_gem_reports_when_java_exits_before_connecting
+    with_java_launcher('exit 2') do |java_home|
+      _, error, status = run_ruby({'JAVA_HOME' => java_home}, "require 'fillable-pdf'")
+
+      refute_predicate status, :success?
+      assert_match(/FillablePDF::JavaRuntimeError/, error)
+      assert_match(/exited before connecting.*exit 2/, error)
     end
   end
 
@@ -69,6 +72,18 @@ class JavaHelperFailureTest < Minitest::Test
   end
 
   private
+
+  def with_java_launcher(command)
+    skip 'Requires a shell launcher' if File::ALT_SEPARATOR
+
+    Dir.mktmpdir do |java_home|
+      launcher = File.join(java_home, 'bin', 'java')
+      FileUtils.mkdir_p(File.dirname(launcher))
+      File.write(launcher, "#!/bin/sh\n#{command}\n")
+      File.chmod(0o700, launcher)
+      yield java_home
+    end
+  end
 
   def assert_startup_times_out(java_home)
     script = <<~RUBY

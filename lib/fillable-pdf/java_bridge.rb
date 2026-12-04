@@ -1,10 +1,11 @@
-require 'io/wait'
 require 'securerandom'
 require 'socket'
 require 'timeout'
 require_relative 'errors'
 
 class FillablePDF
+  class HelperTimeout < StandardError; end
+
   class JavaHelpers
     CLASSPATH = File.expand_path('../../ext/*', __dir__)
     MAIN_CLASS = 'FillablePdfBridge'
@@ -49,35 +50,25 @@ class FillablePDF
   class JavaRuntime
     LOOPBACK = '127.0.0.1'.freeze
     CONNECT_TIMEOUT = 15
-    AUTHENTICATION_TIMEOUT = 1
+    MAX_PENDING_CONNECTIONS = 64
     SHUTDOWN_TIMEOUT = 1
-    class AuthenticationTimeout < StandardError; end
 
-    class << self
-      def verify_runtime!
-        JavaBridge.new.close
-      rescue FileOperationError, IOError, SocketError, SystemCallError => e
-        raise JavaRuntimeError, runtime_error(e.message)
-      end
-
-      private
-
-      def runtime_error(detail)
-        'FillablePDF requires a working Java 8 or later runtime. ' \
-          "Set JAVA_HOME to its installation directory or put java on PATH.\n" \
-          "Java helper startup check failed: #{detail}"
-      end
+    def initialize
+      @io = nil
+      @waiter = nil
     end
 
     def connect
       token = SecureRandom.hex(32)
       TCPServer.open(LOOPBACK, 0) do |server|
-        Timeout.timeout(CONNECT_TIMEOUT, FileOperationError, 'The Java PDF helper did not connect') do
+        Timeout.timeout(CONNECT_TIMEOUT, HelperTimeout, 'The Java PDF helper did not connect') do
           launch_helper(server.addr[1], token)
           await_connection(server, token)
         end
       end
       @io
+    rescue HelperTimeout => e
+      raise FileOperationError, e.message
     end
 
     def close(force: false)
@@ -90,13 +81,36 @@ class FillablePDF
     private
 
     def await_connection(server, token)
+      pending = {}
       until @io
-        if server.wait_readable(0.1)
-          authenticate(server.accept, token)
+        ready, = IO.select([*pending.keys, server], nil, nil, 0.1)
+        if ready
+          receive_connections(ready, server, pending, token)
         elsif !@waiter.alive?
           raise FileOperationError, "The Java PDF helper exited before connecting (#{@waiter.value})"
         end
       end
+    ensure
+      pending.each_key(&:close)
+    end
+
+    def receive_connections(ready, server, pending, token)
+      ready.each do |socket|
+        if socket == server
+          accept_connection(server, pending)
+        else
+          authenticate(socket, pending, token)
+          break if @io
+        end
+      end
+    end
+
+    def accept_connection(server, pending)
+      connection = server.accept_nonblock(exception: false)
+      return if connection == :wait_readable
+
+      pending[connection] = ''.b
+      pending.shift.first.close if pending.size > MAX_PENDING_CONNECTIONS
     end
 
     def launch_helper(port, token)
@@ -107,14 +121,26 @@ class FillablePDF
       end
     end
 
-    def authenticate(connection, token)
+    def authenticate(connection, pending, token)
+      candidate = pending.fetch(connection)
+      bytes = connection.read_nonblock(token.bytesize - candidate.bytesize, exception: false)
+      return if bytes == :wait_readable
+      return discard_connection(connection, pending) if bytes.nil?
+
+      candidate << bytes
+      return if candidate.bytesize < token.bytesize
+      return discard_connection(connection, pending) unless candidate == token
+
       connection.binmode
-      candidate = Timeout.timeout(AUTHENTICATION_TIMEOUT, AuthenticationTimeout) { connection.read(token.bytesize) }
-      @io = connection if candidate == token
-    rescue AuthenticationTimeout, IOError, SystemCallError
-      nil
-    ensure
-      connection.close unless @io.equal?(connection)
+      @io = connection
+      pending.delete(connection)
+    rescue IOError, SystemCallError
+      discard_connection(connection, pending)
+    end
+
+    def discard_connection(connection, pending)
+      pending.delete(connection)
+      connection.close
     end
 
     def terminate_helper
@@ -147,6 +173,14 @@ class FillablePDF
       'invalid' => InvalidArgumentError,
       'file' => FileOperationError
     }.freeze
+
+    def self.verify_runtime!
+      new.close
+    rescue FileOperationError, IOError, SocketError, SystemCallError => e
+      raise JavaRuntimeError, 'FillablePDF requires a working Java 8 or later runtime. ' \
+                              "Set JAVA_HOME to its installation directory or put java on PATH.\n" \
+                              "Java helper startup check failed: #{e.message}"
+    end
 
     def initialize(path = nil)
       @owner_pid = Process.pid
@@ -198,13 +232,15 @@ class FillablePDF
     end
 
     def exchange(line, output = nil, timeout: REQUEST_TIMEOUT)
-      status, values = Timeout.timeout(timeout, FileOperationError, 'The Java PDF helper did not respond in time') do
+      status, values = Timeout.timeout(timeout, HelperTimeout, 'The Java PDF helper did not respond in time') do
         transmit(line, output)
       end
       complete = true
       return values if status == 'ok'
 
       raise_helper_error(status, values.first)
+    rescue HelperTimeout => e
+      raise FileOperationError, e.message
     rescue IOError, SystemCallError => e
       raise FileOperationError, "Unable to communicate with the Java PDF helper: #{e.message}"
     ensure
@@ -242,5 +278,5 @@ class FillablePDF
     end
   end
 
-  private_constant :JavaBridge, :JavaHelpers, :JavaRuntime
+  private_constant :HelperTimeout, :JavaBridge, :JavaHelpers, :JavaRuntime
 end

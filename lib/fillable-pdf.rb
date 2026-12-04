@@ -3,7 +3,7 @@ require_relative 'fillable-pdf/field'
 require 'tempfile'
 
 class FillablePDF # rubocop:disable Metrics/ClassLength
-  JavaRuntime.verify_runtime!
+  JavaBridge.verify_runtime!
   ##
   # Opens a given fillable-pdf PDF file and prepares it for modification.
   #
