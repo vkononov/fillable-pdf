@@ -9,6 +9,7 @@ class FillablePDF
   class JavaHelpers
     CLASSPATH = File.expand_path('../../ext/*', __dir__)
     MAIN_CLASS = 'FillablePdfBridge'
+    DEFAULT_HELPER_LIMIT = 4
     SLOT_TIMEOUT = 2
     SLOT_POLL_INTERVAL = 0.05
     SPAWN_LOCK = Mutex.new
@@ -70,12 +71,12 @@ class FillablePDF
       def helper_limit
         return @helper_limit if defined?(@helper_limit)
 
-        value = ENV.fetch('FILLABLE_PDF_MAX_HELPERS', nil)
-        if value && !value.match?(/\A[1-9][0-9]*\z/)
-          raise JavaRuntimeError, 'FILLABLE_PDF_MAX_HELPERS must be a positive integer'
+        value = ENV.fetch('FILLABLE_PDF_MAX_HELPERS', DEFAULT_HELPER_LIMIT.to_s)
+        unless value == 'unlimited' || value.match?(/\A[1-9][0-9]*\z/)
+          raise JavaRuntimeError, 'FILLABLE_PDF_MAX_HELPERS must be a positive integer or unlimited'
         end
 
-        @helper_limit = value&.to_i
+        @helper_limit = value == 'unlimited' ? nil : value.to_i
       end
     end
   end

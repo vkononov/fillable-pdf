@@ -56,17 +56,29 @@ class JavaHelperLifecycleTest < Minitest::Test
     opened.close
   RUBY
 
-  OPEN_WITHOUT_LIMIT = <<~RUBY
-    documents = Array.new(3) { FillablePDF.new('test/files/filled-out.pdf') }
-    puts documents.map { |pdf| pdf.field(:first_name) }
+  OPEN_FIVE_DOCUMENTS = <<~RUBY
+    documents = []
+    begin
+      5.times { documents << FillablePDF.new('test/files/filled-out.pdf') }
+    rescue FillablePDF::HelperLimitError => error
+      puts error.message
+    end
+    puts documents.map { |pdf| pdf.field(:first_name) }.join(' ')
     documents.each(&:close)
   RUBY
 
-  def test_default_configuration_allows_more_than_two_open_documents
-    output, error, status = require_gem(OPEN_WITHOUT_LIMIT, limit: nil)
+  def test_default_configuration_limits_open_documents_to_four
+    output, error, status = require_gem(OPEN_FIVE_DOCUMENTS, limit: nil)
 
     assert_predicate status, :success?, error
-    assert_equal "Test\nTest\nTest\n", output
+    assert_equal "Java PDF helper limit reached (4 per Ruby process)\nTest Test Test Test\n", output
+  end
+
+  def test_unlimited_configuration_allows_more_than_the_default_limit
+    output, error, status = require_gem(OPEN_FIVE_DOCUMENTS, limit: 'unlimited')
+
+    assert_predicate status, :success?, error
+    assert_equal "Test Test Test Test Test\n", output
   end
 
   def test_open_waits_for_a_busy_helper_slot

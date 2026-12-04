@@ -72,7 +72,7 @@ Install a Java 8 or later runtime wherever the application runs. The gem bundles
 | --- | --- | --- |
 | `JAVA_HOME` | Application environment or local shell | Points to the Java installation directory. FillablePDF runs Java from its `bin` directory when set. The helper build also uses this directory. |
 | `PATH` | Application environment or local shell | Supplies `java` when `JAVA_HOME` is unset or empty. The helper build also looks here for `javac` and `jar`. |
-| `FILLABLE_PDF_MAX_HELPERS` | Application environment before loading the gem | Sets the maximum number of concurrent helpers per Ruby process. Leave it unset to allow any number of helpers or use a positive integer sized for each worker's memory budget. |
+| `FILLABLE_PDF_MAX_HELPERS` | Application environment before loading the gem | Limits concurrent helpers to four per Ruby process by default. Set a positive integer to fit each worker's memory budget or set `unlimited` to remove the limit. |
 
 Add this line to your application's Gemfile:
 
@@ -329,7 +329,7 @@ An instance of `FillablePDF` has the following methods at its disposal:
 
     **NOTE:** Saving the file automatically closes the input file, so you would need to reinitialize the `FillablePDF` class before making any more changes or saving another copy.
 
-    Saving or closing a PDF caches its field data when the encoded snapshot is at most 1 MiB. Larger forms still save and close. Read their fields while the document is open to avoid a `FileOperationError` after close.
+    Field names and counts remain available after saving or closing. Field values and types remain available when the encoded snapshot is at most 1 MiB. Read values and types from larger forms while the document is open.
 
 * `save_as!(file_path, flatten: false)`
     *Saves the filled out PDF document in a given path and flattens it if requested. Raises an error if the path matches the current file (use save() instead).*

@@ -38,7 +38,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Integer] the number of fields
   #
   def field_count
-    return closed_fields.size if @bridge.nil?
+    return (@closed_fields || @closed_names).size if @bridge.nil?
 
     @bridge.request('count').first.to_i
   end
@@ -200,7 +200,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Array<Symbol>] array of field names as symbols
   #
   def names
-    return closed_fields.keys if @bridge.nil?
+    return @closed_fields&.keys || @closed_names.dup if @bridge.nil?
 
     @bridge.request('names').map(&:to_sym)
   end
@@ -360,7 +360,12 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
 
   def cache_closed_fields
     entries = @bridge.snapshot
-    @closed_fields = entries == [nil] ? nil : unpack_fields(entries)
+    if entries == [nil]
+      @closed_names = names
+      @closed_fields = nil
+    else
+      @closed_fields = unpack_fields(entries)
+    end
   end
 
   def unpack_fields(entries)
