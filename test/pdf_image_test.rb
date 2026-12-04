@@ -25,6 +25,21 @@ class PdfImageTest < PdfTestBase
     assert_match 'is not found', err.message
   end
 
+  def test_set_image_follows_a_symlink_before_resolving_parent_traversal
+    Dir.mktmpdir do |directory|
+      FileUtils.mkdir_p(File.join(directory, 'actual', 'nested'))
+      File.symlink(File.join('actual', 'nested'), File.join(directory, 'link'))
+      FileUtils.cp('test/files/signature.png', File.join(directory, 'actual', 'image.png'))
+
+      @pdf.set_image(:signature, File.join(directory, 'link', '..', 'image.png')).save_as(@tmp)
+    end
+    reloaded = FillablePDF.new(@tmp)
+
+    assert_predicate reloaded, :any_fields?
+  ensure
+    reloaded&.close
+  end
+
   def test_set_image_base64_with_invalid_data
     invalid_base64 = 'invalid_base64_data'
     err = assert_raises FillablePDF::InvalidArgumentError do

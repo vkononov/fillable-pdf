@@ -3,7 +3,7 @@ require_relative 'fillable-pdf/field'
 require 'tempfile'
 
 class FillablePDF # rubocop:disable Metrics/ClassLength
-  JavaBridge.verify_runtime!
+  JavaRuntime.verify_runtime!
   ##
   # Opens a given fillable-pdf PDF file and prepares it for modification.
   #
@@ -11,12 +11,11 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FileOperationError] if the file is not found or cannot be opened
   #
   def initialize(file_path)
-    raise FileOperationError, "File <#{file_path}> is not found" unless File.exist?(file_path)
-
     @file_path = file_path
+    @source_path = existing_path(file_path)
     @closed_fields = {}
     begin
-      @bridge = JavaBridge.new(File.expand_path(file_path))
+      @bridge = JavaBridge.new(@source_path)
     rescue StandardError => e
       handle_pdf_open_error(e)
     end
@@ -57,7 +56,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def field(key)
-    return closed_field(key).first if closed?
+    return closed_field(key).first.dup if closed?
 
     @bridge.request('value', key.to_s).first
   end
@@ -70,7 +69,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def field_type(key)
-    return closed_field(key).last if closed?
+    return closed_field(key).last.dup if closed?
 
     @bridge.request('type', key.to_s).first
   end
@@ -81,6 +80,8 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Hash{Symbol => String}] hash of field keys (as symbols) and values
   #
   def fields
+    return @closed_fields.transform_values { |entry| entry.first.dup } if closed?
+
     field_snapshot.transform_values(&:first)
   end
 
@@ -119,9 +120,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def set_image(key, file_path)
     ensure_document_open
-    raise FileOperationError, "File <#{file_path}> is not found" unless File.exist?(file_path)
-
-    place_image('image', key, File.expand_path(file_path))
+    place_image('image', key, existing_path(file_path))
   end
 
   ##
@@ -222,7 +221,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def save(flatten: false)
     ensure_document_open
-    write_document(@file_path, flatten: flatten)
+    write_document(@source_path, flatten: flatten)
     self
   rescue StandardError => e
     raise FileOperationError, "Failed to save file `#{@file_path}`: #{e.message}"
@@ -239,7 +238,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def save_as(file_path, flatten: false)
     ensure_document_open
-    write_document(file_path, flatten: flatten)
+    write_document(destination_path(file_path), flatten: flatten)
     self
   rescue StandardError => e
     raise FileOperationError, "Failed to save file `#{file_path}`: #{e.message}"
@@ -257,12 +256,13 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def save_as!(file_path, flatten: false)
     ensure_document_open
-    if same_source_file?(file_path)
+    destination = destination_path(file_path)
+    if same_source_file?(destination)
       raise InvalidArgumentError,
             'Cannot save_as! to the same file path. Use save() instead.'
     end
 
-    write_document(file_path, flatten: flatten)
+    write_document(destination, flatten: flatten)
     self
   rescue InvalidArgumentError
     raise
@@ -295,6 +295,14 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
 
   private
 
+  def existing_path(file_path)
+    File.realpath(file_path)
+  rescue Errno::ENOENT, Errno::ENOTDIR
+    raise FileOperationError, "File <#{file_path}> is not found"
+  rescue SystemCallError => e
+    raise FileOperationError, "Unable to resolve file <#{file_path}>: #{e.message}"
+  end
+
   def place_image(command, key, data)
     @bridge.request(command, key.to_s, data)
     self
@@ -302,16 +310,19 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     raise FileOperationError, "Failed to set image for field '#{key}': #{e.message}"
   end
 
-  def same_source_file?(file_path)
-    File.expand_path(@file_path.to_s) == File.expand_path(file_path.to_s) ||
-      (File.exist?(file_path) && File.identical?(@file_path, file_path))
+  def same_source_file?(destination)
+    @source_path == destination || File.identical?(@source_path, destination)
+  end
+
+  def destination_path(file_path)
+    path = file_path.to_s
+    return File.realpath(path) if File.exist?(path) || File.symlink?(path)
+
+    File.join(File.realpath(File.dirname(path)), File.basename(path))
   end
 
   # Keep the existing destination intact until finalization and writing succeed.
-  # Resolve symlinks so saving through one preserves the link itself.
-  def write_document(file_path, flatten:) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
-    destination = File.expand_path(file_path.to_s)
-    destination = File.realpath(destination) if File.symlink?(destination)
+  def write_document(destination, flatten:)
     mode = File.stat(destination).mode & 0o777 if File.exist?(destination)
     temporary = Tempfile.new(['.fillable-pdf-', '.pdf'], File.dirname(destination))
     temporary.binmode

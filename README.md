@@ -31,7 +31,7 @@ flowchart LR
     Gem -->|Atomic replacement| Destination[Destination PDF]
 ```
 
-The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).
+Ruby and the helper exchange commands and PDF data over an authenticated connection on `127.0.0.1`. The environment must allow local TCP connections on ephemeral ports. The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).
 
 ## Known Issues
 

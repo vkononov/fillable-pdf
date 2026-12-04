@@ -55,6 +55,16 @@ class PdfBasicTest < PdfTestBase
     assert FileUtils.compare_file(@original_pdf, @temp_pdf.path)
   end
 
+  def test_editing_returned_strings_does_not_change_closed_document_values
+    @pdf.close
+    @pdf.field(:first_name).replace('Edited directly')
+    @pdf.fields.fetch(:first_name).replace('Edited through fields')
+    @pdf.field_type(:first_name).replace('/Btn')
+
+    assert_equal 'Test', @pdf.field(:first_name)
+    assert_equal FillablePDF::Field::TEXT, @pdf.field_type(:first_name)
+  end
+
   def test_open_encrypted_pdf
     encrypted_pdf_path = 'test/files/encrypted.pdf'
     err = assert_raises StandardError do

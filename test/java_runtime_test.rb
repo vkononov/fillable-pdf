@@ -23,11 +23,28 @@ class JavaRuntimeTest < Minitest::Test
     refute_includes error, 'example-password'
   end
 
+  def test_java_logging_does_not_interfere_with_saving_a_pdf
+    edit_and_read = <<~RUBY
+      Tempfile.create(['java-logging', '.pdf']) do |output|
+        pdf = FillablePDF.new('test/files/filled-out.pdf')
+        pdf.set_field(:first_name, 'Edited').save_as(output.path)
+        reopened = FillablePDF.new(output.path)
+        puts reopened.field(:first_name)
+        reopened.close
+      end
+    RUBY
+
+    output, error, status = require_gem({'JAVA_TOOL_OPTIONS' => '-verbose:class'}, edit_and_read)
+
+    assert_predicate status, :success?, error
+    assert_equal "Edited\n", output
+  end
+
   private
 
-  def require_gem(environment)
+  def require_gem(environment, script = '')
     lib = File.expand_path('../lib', __dir__)
     environment = {'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil}.merge(environment)
-    Open3.capture3(environment, RbConfig.ruby, '-I', lib, '-r', 'fillable-pdf', '-e', '')
+    Open3.capture3(environment, RbConfig.ruby, '-I', lib, '-r', 'fillable-pdf', '-e', script)
   end
 end

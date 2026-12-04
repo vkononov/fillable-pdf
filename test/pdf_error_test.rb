@@ -46,9 +46,9 @@ class PdfErrorTest < PdfTestBase
   end
 
   def test_interrupted_reply_prevents_reusing_the_document
-    pipe = @pdf.instance_variable_get(:@bridge).instance_variable_get(:@io)
+    socket = @pdf.instance_variable_get(:@bridge).instance_variable_get(:@io)
     interrupted = false
-    pipe.define_singleton_method(:gets) do |*args|
+    socket.define_singleton_method(:gets) do |*args|
       unless interrupted
         interrupted = true
         raise Timeout::Error

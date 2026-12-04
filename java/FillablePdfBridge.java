@@ -21,7 +21,9 @@ import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -46,8 +48,20 @@ public final class FillablePdfBridge {
             return;
         }
 
-        BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        BufferedWriter output = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8));
+        BufferedReader launcher = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        int port = Integer.parseInt(launcher.readLine());
+        String token = launcher.readLine();
+        try (Socket socket = new Socket("127.0.0.1", port)) {
+            socket.setTcpNoDelay(true);
+            socket.getOutputStream().write(token.getBytes(StandardCharsets.US_ASCII));
+            serve(socket);
+        }
+    }
+
+    private static void serve(Socket socket) throws IOException {
+        BufferedReader input = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+        OutputStream bytes = socket.getOutputStream();
+        BufferedWriter output = new BufferedWriter(new OutputStreamWriter(bytes, StandardCharsets.UTF_8));
         String open = input.readLine();
         if (open == null) {
             return;
@@ -73,8 +87,8 @@ public final class FillablePdfBridge {
                 }
                 reply(output, "ok", bridge.execute(command, request));
                 if (saving) {
-                    bridge.pdfBytes.writeTo(System.out);
-                    System.out.flush();
+                    bridge.pdfBytes.writeTo(bytes);
+                    bytes.flush();
                 }
             } catch (CommandError error) {
                 reply(output, error.code, error.getMessage());
