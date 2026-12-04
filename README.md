@@ -72,6 +72,7 @@ Install a Java 8 or later runtime wherever the application runs. The gem bundles
 | --- | --- | --- |
 | `JAVA_HOME` | Application environment or local shell | Points to the Java installation directory. FillablePDF runs Java from its `bin` directory when set. The helper build also uses this directory. |
 | `PATH` | Application environment or local shell | Supplies `java` when `JAVA_HOME` is unset or empty. The helper build also looks here for `javac` and `jar`. |
+| `FILLABLE_PDF_MAX_HELPERS` | Application environment before loading the gem | Sets the maximum number of concurrent helpers per Ruby process, including each application worker. Defaults to 2 when unset. Use a positive integer and size it for the worker's memory budget. |
 
 Add this line to your application's Gemfile:
 
@@ -385,6 +386,7 @@ end
 - **`FillablePDF::FieldNotFoundError`** - Raised when a field doesn't exist in the PDF
 - **`FillablePDF::InvalidArgumentError`** - Raised when invalid arguments are provided
 - **`FillablePDF::FileOperationError`** - Raised when file operations fail (file not found, cannot save, etc.)
+- **`FillablePDF::HelperLimitError`** - A `FileOperationError` raised when opening a document would exceed the process's helper limit. Closing or saving an open document frees a slot.
 
 ### Common Error Scenarios
 
@@ -530,7 +532,7 @@ The [Test workflow](.github/workflows/test.yml) exercises the bundled helper and
 bin/lint --no-fix
 ```
 
-The helper source is in [java/FillablePdfBridge.java](java/FillablePdfBridge.java). When it changes, use a Java 8 JDK to rebuild the JAR and run the tests against it.
+The helper source is in [java/FillablePdfBridge.java](java/FillablePdfBridge.java). When it changes, use a Java 8 JDK to rebuild the JAR and run the tests against it. CI compares the bundled classes against a fresh Java 8 build.
 
 ```bash
 bin/build-java

@@ -5,16 +5,27 @@ require 'timeout'
 require_relative 'errors'
 
 class FillablePDF
-  class JavaRuntime
+  class JavaHelpers
     CLASSPATH = File.expand_path('../../ext/*', __dir__)
     MAIN_CLASS = 'FillablePdfBridge'
-    LOOPBACK = '127.0.0.1'.freeze
-    CONNECT_TIMEOUT = 15
-    AUTHENTICATION_TIMEOUT = 1
-    SHUTDOWN_TIMEOUT = 1
-    class AuthenticationTimeout < StandardError; end
+    DEFAULT_HELPER_LIMIT = 2
+    SPAWN_LOCK = Mutex.new
 
     class << self
+      def spawn(reader)
+        SPAWN_LOCK.synchronize do
+          @helpers ||= []
+          @helpers.select!(&:alive?)
+          limit = helper_limit
+          raise HelperLimitError, "Java PDF helper limit reached (#{limit} per Ruby process)" if @helpers.size >= limit
+
+          pid = Process.spawn(*command, in: reader, out: File::NULL, err: File::NULL)
+          Process.detach(pid).tap { |waiter| @helpers << waiter }
+        end
+      end
+
+      private
+
       def command
         java_home = ENV.fetch('JAVA_HOME', nil)
         executable = File::ALT_SEPARATOR ? 'java.exe' : 'java'
@@ -22,15 +33,31 @@ class FillablePDF
         [executable, '-cp', CLASSPATH, MAIN_CLASS]
       end
 
+      def helper_limit
+        @helper_limit ||= begin
+          value = ENV.fetch('FILLABLE_PDF_MAX_HELPERS', DEFAULT_HELPER_LIMIT.to_s)
+          unless value.match?(/\A[1-9][0-9]*\z/)
+            raise JavaRuntimeError, 'FILLABLE_PDF_MAX_HELPERS must be a positive integer'
+          end
+
+          value.to_i
+        end
+      end
+    end
+  end
+
+  class JavaRuntime
+    LOOPBACK = '127.0.0.1'.freeze
+    CONNECT_TIMEOUT = 15
+    AUTHENTICATION_TIMEOUT = 1
+    SHUTDOWN_TIMEOUT = 1
+    class AuthenticationTimeout < StandardError; end
+
+    class << self
       def verify_runtime!
         JavaBridge.new.close
       rescue FileOperationError, IOError, SocketError, SystemCallError => e
         raise JavaRuntimeError, runtime_error(e.message)
-      end
-
-      def spawn(reader)
-        pid = Process.spawn(*command, in: reader, out: File::NULL, err: File::NULL)
-        Process.detach(pid)
       end
 
       private
@@ -74,7 +101,7 @@ class FillablePDF
 
     def launch_helper(port, token)
       IO.pipe do |reader, writer|
-        Thread.handle_interrupt(Exception => :never) { @waiter = self.class.spawn(reader) }
+        Thread.handle_interrupt(Exception => :never) { @waiter = JavaHelpers.spawn(reader) }
         reader.close
         writer.puts(port, token)
       end
@@ -122,6 +149,7 @@ class FillablePDF
     }.freeze
 
     def initialize(path = nil)
+      @owner_pid = Process.pid
       @lock = Mutex.new
       @runtime = JavaRuntime.new
       @io = @runtime.connect
@@ -136,6 +164,8 @@ class FillablePDF
     end
 
     def request(command, *arguments, output: nil)
+      raise FileOperationError, 'The Java PDF helper belongs to another process' if inherited?
+
       @lock.synchronize do
         raise FileOperationError, 'The Java PDF helper is closed' if closed?
 
@@ -144,14 +174,23 @@ class FillablePDF
     end
 
     def closed?
-      @io.nil? || @io.closed?
+      inherited? || @io.nil? || @io.closed?
     end
 
     def close
+      if inherited?
+        @io.close unless @io.closed?
+        return
+      end
+
       @lock.synchronize { @runtime.close }
     end
 
     private
+
+    def inherited?
+      @owner_pid != Process.pid
+    end
 
     # Base64 keeps tabs and line breaks in field data separate from the protocol.
     def encode(value)
@@ -203,5 +242,5 @@ class FillablePDF
     end
   end
 
-  private_constant :JavaBridge, :JavaRuntime
+  private_constant :JavaBridge, :JavaHelpers, :JavaRuntime
 end

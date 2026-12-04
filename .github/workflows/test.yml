@@ -28,6 +28,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: ${{ matrix.java }}
+      - name: Verify bundled Java helper
+        if: matrix.ruby == '4.0' && matrix.java == '8'
+        run: bin/build-java --check
       - name: Set up Ruby ${{ matrix.ruby }}
         uses: ruby/setup-ruby@v1
         with:

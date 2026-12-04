@@ -16,6 +16,8 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     @closed_fields = {}
     begin
       @bridge = JavaBridge.new(@source_path)
+    rescue HelperLimitError
+      raise
     rescue StandardError => e
       handle_pdf_open_error(e)
     end

@@ -13,4 +13,7 @@ class FillablePDF
 
   # Raised when a PDF file operation fails
   class FileOperationError < Error; end
+
+  # Raised when all Java helper slots in the Ruby process are in use
+  class HelperLimitError < FileOperationError; end
 end

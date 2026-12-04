@@ -4,11 +4,15 @@ class PdfSaveTest < PdfTestBase
   def test_that_a_file_can_be_saved
     @pdf.save_as(@tmp)
 
-    refute_nil FillablePDF.new(@tmp)
     @pdf = FillablePDF.new(@tmp)
+    @pdf.set_field(:first_name, 'Saved in place')
     @pdf.save
 
-    refute_nil FillablePDF.new(@tmp)
+    reloaded_pdf = FillablePDF.new(@tmp)
+
+    assert_equal 'Saved in place', reloaded_pdf.field(:first_name)
+  ensure
+    reloaded_pdf&.close
   end
 
   def test_save_as_with_same_path
