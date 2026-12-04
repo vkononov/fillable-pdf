@@ -63,11 +63,7 @@ class PdfErrorTest < PdfTestBase
   end
 
   def test_closing_a_document_after_helper_exit_preserves_the_application_error
-    runtime = @pdf.instance_variable_get(:@bridge).instance_variable_get(:@runtime)
-    waiter = runtime.instance_variable_get(:@waiter)
-    Process.kill('KILL', waiter.pid)
-
-    assert waiter.join(5), 'Java helper did not exit'
+    stop_java_helper
 
     error = assert_raises(RuntimeError) do
       begin
@@ -78,6 +74,15 @@ class PdfErrorTest < PdfTestBase
     end
 
     assert_equal 'Application failed', error.message
+  end
+
+  def test_field_queries_raise_after_closing_a_document_with_an_exited_helper
+    stop_java_helper
+    @pdf.close
+
+    assert_raises(FillablePDF::FileOperationError) { @pdf.field_count }
+    assert_raises(FillablePDF::FileOperationError) { @pdf.names }
+    assert_raises(FillablePDF::FileOperationError) { @pdf.fields }
   end
 
   def test_save_as_into_missing_directory_raises
@@ -98,5 +103,15 @@ class PdfErrorTest < PdfTestBase
     assert_equal 'Still Here', reloaded_pdf.field(:first_name)
   ensure
     reloaded_pdf&.close
+  end
+
+  private
+
+  def stop_java_helper
+    runtime = @pdf.instance_variable_get(:@bridge).instance_variable_get(:@runtime)
+    waiter = runtime.instance_variable_get(:@waiter)
+    Process.kill('KILL', waiter.pid)
+
+    assert waiter.join(5), 'Java helper did not exit'
   end
 end

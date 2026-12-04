@@ -100,9 +100,11 @@ class PdfSaveTest < PdfTestBase
     @pdf.save_as(@tmp, flatten: true)
 
     reloaded_pdf = FillablePDF.new(@tmp)
+    reloaded_pdf.close
 
     assert_equal 0, reloaded_pdf.field_count
-    refute_predicate reloaded_pdf, :any_fields?
+    assert_empty reloaded_pdf.names
+    assert_empty reloaded_pdf.fields
   ensure
     reloaded_pdf&.close
   end

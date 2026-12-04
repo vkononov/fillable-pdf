@@ -13,7 +13,6 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   def initialize(file_path)
     @file_path = file_path
     @source_path = existing_path(file_path)
-    @closed_fields = {}
     begin
       @bridge = JavaBridge.new(@source_path)
     rescue HelperLimitError
@@ -38,7 +37,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Integer] the number of fields
   #
   def field_count
-    return (@closed_fields || @closed_names).size if @bridge.nil?
+    return names.size if @bridge.nil?
 
     @bridge.request('count').first.to_i
   end
@@ -200,9 +199,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Array<Symbol>] array of field names as symbols
   #
   def names
-    return @closed_fields&.keys || @closed_names.dup if @bridge.nil?
+    return @bridge.request('names').map(&:to_sym) if @bridge
 
-    @bridge.request('names').map(&:to_sym)
+    @closed_fields&.keys || @closed_names&.dup || raise(FileOperationError, 'Closed PDF field names are unavailable')
   end
 
   ##
