@@ -27,6 +27,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -113,7 +114,7 @@ public final class FillablePdfBridge {
             case "count":
                 return new String[] {Integer.toString(fields.size())};
             case "fields":
-                return snapshot();
+                return snapshot(request.length == 1 ? Integer.MAX_VALUE : Integer.parseInt(request[1]));
             case "names":
                 return fields.keySet().toArray(new String[0]);
             case "value":
@@ -151,14 +152,34 @@ public final class FillablePdfBridge {
         return new String[0];
     }
 
-    private String[] snapshot() {
+    private String[] snapshot(int byteLimit) {
         List<String> snapshot = new ArrayList<>();
+        int remaining = byteLimit - 4; // Status and up to two newline bytes.
         for (Map.Entry<String, PdfFormField> entry : fields.entrySet()) {
-            snapshot.add(entry.getKey());
-            snapshot.add(entry.getValue().getValueAsString());
-            snapshot.add(type(entry.getValue()));
+            PdfFormField field = entry.getValue();
+            String[] values = {entry.getKey(), field.getValueAsString(), type(field)};
+            if (byteLimit != Integer.MAX_VALUE) {
+                for (String value : values) {
+                    remaining -= wireSize(value, remaining);
+                    if (remaining < 0) {
+                        return new String[] {null};
+                    }
+                }
+            }
+            Collections.addAll(snapshot, values);
         }
         return snapshot.toArray(new String[0]);
+    }
+
+    private static int wireSize(String value, int remaining) {
+        if (value == null) {
+            return 2;
+        }
+        if (value.length() >= remaining) {
+            return remaining + 1;
+        }
+        int bytes = value.getBytes(StandardCharsets.UTF_8).length;
+        return 1 + 4 * ((bytes + 2) / 3);
     }
 
     private static String type(PdfFormField field) {

@@ -9,23 +9,56 @@ class FillablePDF
   class JavaHelpers
     CLASSPATH = File.expand_path('../../ext/*', __dir__)
     MAIN_CLASS = 'FillablePdfBridge'
-    DEFAULT_HELPER_LIMIT = 2
+    SLOT_TIMEOUT = 2
+    SLOT_POLL_INTERVAL = 0.05
     SPAWN_LOCK = Mutex.new
 
     class << self
-      def spawn(reader)
-        SPAWN_LOCK.synchronize do
-          @helpers ||= []
-          @helpers.select!(&:alive?)
-          limit = helper_limit
-          raise HelperLimitError, "Java PDF helper limit reached (#{limit} per Ruby process)" if @helpers.size >= limit
+      def spawn(reader, &register)
+        limit = helper_limit
+        return start(reader, &register) unless limit
 
-          pid = Process.spawn(*command, in: reader, out: File::NULL, err: File::NULL)
-          Process.detach(pid).tap { |waiter| @helpers << waiter }
+        deadline = monotonic_time + SLOT_TIMEOUT
+        loop do
+          waiter = try_spawn(reader, limit, &register)
+          return waiter if waiter
+
+          wait_for_slot(deadline, limit)
         end
       end
 
       private
+
+      def start(reader, &register)
+        Thread.handle_interrupt(Exception => :never) do
+          pid = Process.spawn(*command, in: reader, out: File::NULL, err: File::NULL)
+          Process.detach(pid).tap(&register)
+        end
+      end
+
+      def try_spawn(reader, limit)
+        SPAWN_LOCK.synchronize do
+          @helpers ||= []
+          @helpers.select!(&:alive?)
+          return if @helpers.size >= limit
+
+          start(reader) do |waiter|
+            @helpers << waiter
+            yield waiter
+          end
+        end
+      end
+
+      def wait_for_slot(deadline, limit)
+        remaining = deadline - monotonic_time
+        raise HelperLimitError, "Java PDF helper limit reached (#{limit} per Ruby process)" unless remaining.positive?
+
+        sleep [remaining, SLOT_POLL_INTERVAL].min
+      end
+
+      def monotonic_time
+        Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
 
       def command
         java_home = ENV.fetch('JAVA_HOME', nil)
@@ -35,14 +68,14 @@ class FillablePDF
       end
 
       def helper_limit
-        @helper_limit ||= begin
-          value = ENV.fetch('FILLABLE_PDF_MAX_HELPERS', DEFAULT_HELPER_LIMIT.to_s)
-          unless value.match?(/\A[1-9][0-9]*\z/)
-            raise JavaRuntimeError, 'FILLABLE_PDF_MAX_HELPERS must be a positive integer'
-          end
+        return @helper_limit if defined?(@helper_limit)
 
-          value.to_i
+        value = ENV.fetch('FILLABLE_PDF_MAX_HELPERS', nil)
+        if value && !value.match?(/\A[1-9][0-9]*\z/)
+          raise JavaRuntimeError, 'FILLABLE_PDF_MAX_HELPERS must be a positive integer'
         end
+
+        @helper_limit = value&.to_i
       end
     end
   end
@@ -117,7 +150,7 @@ class FillablePDF
       IO.pipe do |reader, writer|
         writer.puts(port, token)
         writer.close
-        Thread.handle_interrupt(Exception => :never) { @waiter = JavaHelpers.spawn(reader) }
+        JavaHelpers.spawn(reader) { |waiter| @waiter = waiter }
       end
     end
 
@@ -168,6 +201,7 @@ class FillablePDF
 
   class JavaBridge
     REQUEST_TIMEOUT = 60
+    SNAPSHOT_BYTE_LIMIT = 1024 * 1024
     ERROR_CLASSES = {
       'missing' => FieldNotFoundError,
       'invalid' => InvalidArgumentError,
@@ -197,14 +231,19 @@ class FillablePDF
       @runtime&.close(force: true) unless opened
     end
 
-    def request(command, *arguments, output: nil)
+    def request(command, *arguments, output: nil, reply_limit: nil)
       raise FileOperationError, 'The Java PDF helper belongs to another process' if inherited?
 
       @lock.synchronize do
         raise FileOperationError, 'The Java PDF helper is closed' if closed?
 
-        exchange(([command] + arguments.map { |argument| encode(argument) }).join("\t"), output)
+        line = ([command] + arguments.map { |argument| encode(argument) }).join("\t")
+        exchange(line, output, reply_limit: reply_limit)
       end
+    end
+
+    def snapshot
+      request('fields', SNAPSHOT_BYTE_LIMIT.to_s, reply_limit: SNAPSHOT_BYTE_LIMIT)
     end
 
     def closed?
@@ -231,9 +270,9 @@ class FillablePDF
       [value.encode(Encoding::UTF_8)].pack('m0')
     end
 
-    def exchange(line, output = nil, timeout: REQUEST_TIMEOUT)
+    def exchange(line, output = nil, timeout: REQUEST_TIMEOUT, reply_limit: nil)
       status, values = Timeout.timeout(timeout, HelperTimeout, 'The Java PDF helper did not respond in time') do
-        transmit(line, output)
+        transmit(line, output, reply_limit)
       end
       complete = true
       return values if status == 'ok'
@@ -247,15 +286,15 @@ class FillablePDF
       @runtime.close(force: true) unless complete
     end
 
-    def transmit(line, output)
+    def transmit(line, output, reply_limit)
       @io.write("#{line}\n")
-      status, values = read_reply
+      status, values = read_reply(reply_limit)
       copy_pdf(output, values.first) if status == 'ok' && output
       [status, values]
     end
 
-    def read_reply
-      reply = @io.gets("\n")
+    def read_reply(limit)
+      reply = limit ? @io.gets("\n", limit) : @io.gets("\n")
       raise FileOperationError, 'The Java PDF helper ended unexpectedly' unless reply&.end_with?("\n")
 
       status, *tokens = reply.sub(/\r?\n\z/, '').split("\t", -1)

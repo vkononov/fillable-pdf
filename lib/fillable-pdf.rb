@@ -38,7 +38,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Integer] the number of fields
   #
   def field_count
-    return @closed_fields.size if @bridge.nil?
+    return closed_fields.size if @bridge.nil?
 
     @bridge.request('count').first.to_i
   end
@@ -82,9 +82,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Hash{Symbol => String}] hash of field keys (as symbols) and values
   #
   def fields
-    return @closed_fields.transform_values { |entry| entry.first.dup } if @bridge.nil?
+    return closed_fields.transform_values { |entry| entry.first.dup } if @bridge.nil?
 
-    field_snapshot.transform_values(&:first)
+    unpack_fields(@bridge.request('fields')).transform_values(&:first)
   end
 
   ##
@@ -200,7 +200,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Array<Symbol>] array of field names as symbols
   #
   def names
-    return @closed_fields.keys if @bridge.nil?
+    return closed_fields.keys if @bridge.nil?
 
     @bridge.request('names').map(&:to_sym)
   end
@@ -280,7 +280,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   def close
     return true if closed?
 
-    @closed_fields = field_snapshot
+    cache_closed_fields
     true
   rescue FileOperationError
     raise unless closed?
@@ -344,7 +344,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def finalize(output:, flatten:)
-    @closed_fields = field_snapshot
+    cache_closed_fields
     @bridge.request('save', flatten ? 'true' : 'false', output: output)
   rescue StandardError => e
     raise FileOperationError, "Failed to finalize document: #{e.message}"
@@ -358,16 +358,23 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     @bridge = nil
   end
 
-  def field_snapshot
-    return @closed_fields if @bridge.nil?
+  def cache_closed_fields
+    entries = @bridge.snapshot
+    @closed_fields = entries == [nil] ? nil : unpack_fields(entries)
+  end
 
-    @bridge.request('fields').each_slice(3).with_object({}) do |(name, value, type), fields|
+  def unpack_fields(entries)
+    entries.each_slice(3).with_object({}) do |(name, value, type), fields|
       fields[name.to_sym] = [value, type]
     end
   end
 
+  def closed_fields
+    @closed_fields || raise(FileOperationError, 'Closed PDF field data exceeded the snapshot limit')
+  end
+
   def closed_field(key)
-    @closed_fields.fetch(key.to_s.to_sym) do
+    closed_fields.fetch(key.to_s.to_sym) do
       raise FieldNotFoundError, "Unknown key name `#{key}'"
     end
   end
