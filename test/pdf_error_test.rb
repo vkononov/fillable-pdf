@@ -65,6 +65,7 @@ class PdfErrorTest < PdfTestBase
   def test_closing_a_document_after_helper_exit_preserves_the_application_error
     stop_java_helper
 
+    assert_predicate @pdf, :closed?
     error = assert_raises(RuntimeError) do
       begin
         raise 'Application failed'

@@ -15,7 +15,17 @@ class FillablePDF
     SPAWN_LOCK = Mutex.new
 
     class << self
-      def spawn(reader, &register)
+      def spawn(port, helper_token, client_token, &register)
+        IO.pipe do |reader, writer|
+          writer.puts(port, helper_token, client_token)
+          writer.close
+          spawn_with_limit(reader, &register)
+        end
+      end
+
+      private
+
+      def spawn_with_limit(reader, &register)
         limit = helper_limit
         return start(reader, &register) unless limit
 
@@ -27,8 +37,6 @@ class FillablePDF
           wait_for_slot(deadline, limit)
         end
       end
-
-      private
 
       def start(reader, &register)
         Thread.handle_interrupt(Exception => :never) do
@@ -97,7 +105,7 @@ class FillablePDF
       client_token = SecureRandom.hex(32)
       TCPServer.open(LOOPBACK, 0) do |server|
         Timeout.timeout(CONNECT_TIMEOUT, HelperTimeout, 'The Java PDF helper did not connect') do
-          launch_helper(server.addr[1], helper_token, client_token)
+          JavaHelpers.spawn(server.addr[1], helper_token, client_token) { |waiter| @waiter = waiter }
           await_connection(server, helper_token)
           @io.write(client_token)
         end
@@ -114,6 +122,10 @@ class FillablePDF
       reap_helper
     end
 
+    def exited?
+      @waiter&.alive? == false
+    end
+
     private
 
     def await_connection(server, token)
@@ -122,7 +134,7 @@ class FillablePDF
         ready, = IO.select([*pending.keys, server], nil, nil, 0.1)
         if ready
           receive_connections(ready, server, pending, token)
-        elsif !@waiter.alive?
+        elsif exited?
           raise FileOperationError, "The Java PDF helper exited before connecting (#{@waiter.value})"
         end
       end
@@ -147,14 +159,6 @@ class FillablePDF
 
       pending[connection] = ''.b
       pending.shift.first.close if pending.size > MAX_PENDING_CONNECTIONS
-    end
-
-    def launch_helper(port, helper_token, client_token)
-      IO.pipe do |reader, writer|
-        writer.puts(port, helper_token, client_token)
-        writer.close
-        JavaHelpers.spawn(reader) { |waiter| @waiter = waiter }
-      end
     end
 
     def authenticate(connection, pending, token)
@@ -250,7 +254,7 @@ class FillablePDF
     end
 
     def closed?
-      inherited? || @io.nil? || @io.closed?
+      inherited? || @io.nil? || @io.closed? || @runtime.exited?
     end
 
     def close

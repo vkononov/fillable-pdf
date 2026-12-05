@@ -35,7 +35,7 @@ class PdfFieldSnapshotTest < PdfTestBase
     pdf.set_field(:first_name, 'Edited')
     pdf.save_as(@tmp)
 
-    assert_closed_with_unreadable_fields(pdf)
+    assert_closed_with_names_only(pdf)
     reopened = FillablePDF.new(@tmp)
 
     assert_equal 'Edited', reopened.field(:first_name)
@@ -45,18 +45,46 @@ class PdfFieldSnapshotTest < PdfTestBase
     reopened&.close
   end
 
+  def test_save_preserves_a_readable_stream_without_caching_its_value
+    Tempfile.create(['stream-field', '.pdf']) do |source|
+      # Keep the byte offsets in the PDF's cross-reference table valid.
+      contents = File.binread(UNREADABLE_FIELD_PDF)
+                     .sub('/Filter /UnknownFilter', ' ' * '/Filter /UnknownFilter'.bytesize)
+                     .sub("\x00nreadable value", 'Readable stream!')
+      File.binwrite(source.path, contents)
+
+      assert_stream_field_survives_save(source.path)
+    end
+  end
+
   def test_close_succeeds_when_a_field_value_cannot_be_read
     pdf = FillablePDF.new(UNREADABLE_FIELD_PDF)
 
     assert pdf.close
-    assert_closed_with_unreadable_fields(pdf)
+    assert_closed_with_names_only(pdf)
   ensure
     pdf&.close
   end
 
   private
 
-  def assert_closed_with_unreadable_fields(pdf)
+  def assert_stream_field_survives_save(path)
+    pdf = FillablePDF.new(path)
+
+    assert_equal 'Readable stream!', pdf.fields.fetch(:last_name)
+
+    pdf.set_field(:first_name, 'Edited').save_as(@tmp)
+
+    assert_closed_with_names_only(pdf)
+    reopened = FillablePDF.new(@tmp)
+
+    assert_equal({first_name: 'Edited', last_name: 'Readable stream!'}, reopened.fields)
+  ensure
+    pdf&.close
+    reopened&.close
+  end
+
+  def assert_closed_with_names_only(pdf)
     assert_predicate pdf, :closed?
     assert_equal %i[first_name last_name], pdf.names.sort
     assert_equal 2, pdf.field_count

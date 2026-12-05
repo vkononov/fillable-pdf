@@ -6,7 +6,9 @@ import com.itextpdf.kernel.pdf.PdfDictionary;
 import com.itextpdf.kernel.pdf.PdfDocument;
 import com.itextpdf.kernel.pdf.PdfName;
 import com.itextpdf.kernel.pdf.PdfNumber;
+import com.itextpdf.kernel.pdf.PdfObject;
 import com.itextpdf.kernel.pdf.PdfReader;
+import com.itextpdf.kernel.pdf.PdfStream;
 import com.itextpdf.kernel.pdf.PdfWriter;
 import com.itextpdf.kernel.pdf.annot.PdfWidgetAnnotation;
 import com.itextpdf.kernel.pdf.xobject.PdfFormXObject;
@@ -168,10 +170,14 @@ public final class FillablePdfBridge {
         int remaining = byteLimit - 4; // Status and up to two newline bytes.
         for (Map.Entry<String, PdfFormField> entry : fields.entrySet()) {
             PdfFormField field = entry.getValue();
-            String[] values = {entry.getKey(), field.getValueAsString(), type(field)};
+            PdfObject value = field.getValue();
+            if (byteLimit != Integer.MAX_VALUE && value instanceof PdfStream) {
+                return new String[] {null};
+            }
+            String[] values = {entry.getKey(), PdfFormField.getStringValue(value), type(field)};
             if (byteLimit != Integer.MAX_VALUE) {
-                for (String value : values) {
-                    remaining -= wireSize(value, remaining);
+                for (String part : values) {
+                    remaining -= wireSize(part, remaining);
                     if (remaining < 0) {
                         return new String[] {null};
                     }
