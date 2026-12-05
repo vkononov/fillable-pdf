@@ -31,7 +31,7 @@ flowchart LR
     Gem -->|Atomic replacement| Destination[Destination PDF]
 ```
 
-Ruby and the helper exchange commands and PDF data over an authenticated connection on `127.0.0.1`. The environment must allow local TCP connections on ephemeral ports. Ruby checks that connection when the gem loads. After opening a document, each helper request has a 60-second deadline, including the transfer of saved PDF bytes. A timeout during a read, edit, or save closes the document and raises `FillablePDF::FileOperationError`. The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).
+Ruby and the helper exchange commands and PDF data over a mutually authenticated connection on `127.0.0.1`. The environment must allow local TCP connections on ephemeral ports. Ruby checks that connection when the gem loads. After opening a document, each helper request has a 60-second deadline, including the transfer of saved PDF bytes. A timeout during a read, edit, or save closes the document and raises `FillablePDF::FileOperationError`. The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).
 
 ## Known Issues
 

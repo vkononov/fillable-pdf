@@ -19,12 +19,14 @@ import com.itextpdf.layout.properties.VerticalAlignment;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -32,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 
 public final class FillablePdfBridge {
+    private static final int AUTH_TIMEOUT_MILLIS = 15_000;
     private final PdfDocument document;
     private final ByteArrayOutputStream pdfBytes = new ByteArrayOutputStream();
     private final PdfAcroForm form;
@@ -46,11 +49,19 @@ public final class FillablePdfBridge {
     public static void main(String[] args) throws IOException {
         BufferedReader launcher = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         int port = Integer.parseInt(launcher.readLine());
-        String token = launcher.readLine();
+        byte[] helperToken = launcher.readLine().getBytes(StandardCharsets.US_ASCII);
+        byte[] clientToken = launcher.readLine().getBytes(StandardCharsets.US_ASCII);
         try (Socket socket = new Socket("127.0.0.1", port)) {
             socket.setTcpNoDelay(true);
-            socket.getOutputStream().write(token.getBytes(StandardCharsets.US_ASCII));
-            serve(socket);
+            socket.setSoTimeout(AUTH_TIMEOUT_MILLIS);
+            socket.getOutputStream().write(helperToken);
+
+            byte[] received = new byte[clientToken.length];
+            new DataInputStream(socket.getInputStream()).readFully(received);
+            if (MessageDigest.isEqual(clientToken, received)) {
+                socket.setSoTimeout(0);
+                serve(socket);
+            }
         }
     }
 

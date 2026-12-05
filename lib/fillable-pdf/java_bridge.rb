@@ -93,11 +93,13 @@ class FillablePDF
     end
 
     def connect
-      token = SecureRandom.hex(32)
+      helper_token = SecureRandom.hex(32)
+      client_token = SecureRandom.hex(32)
       TCPServer.open(LOOPBACK, 0) do |server|
         Timeout.timeout(CONNECT_TIMEOUT, HelperTimeout, 'The Java PDF helper did not connect') do
-          launch_helper(server.addr[1], token)
-          await_connection(server, token)
+          launch_helper(server.addr[1], helper_token, client_token)
+          await_connection(server, helper_token)
+          @io.write(client_token)
         end
       end
       @io
@@ -147,9 +149,9 @@ class FillablePDF
       pending.shift.first.close if pending.size > MAX_PENDING_CONNECTIONS
     end
 
-    def launch_helper(port, token)
+    def launch_helper(port, helper_token, client_token)
       IO.pipe do |reader, writer|
-        writer.puts(port, token)
+        writer.puts(port, helper_token, client_token)
         writer.close
         JavaHelpers.spawn(reader) { |waiter| @waiter = waiter }
       end
