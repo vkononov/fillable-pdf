@@ -4,11 +4,15 @@ class PdfSaveTest < PdfTestBase
   def test_that_a_file_can_be_saved
     @pdf.save_as(@tmp)
 
-    refute_nil FillablePDF.new(@tmp)
     @pdf = FillablePDF.new(@tmp)
+    @pdf.set_field(:first_name, 'Saved in place')
     @pdf.save
 
-    refute_nil FillablePDF.new(@tmp)
+    reloaded_pdf = FillablePDF.new(@tmp)
+
+    assert_equal 'Saved in place', reloaded_pdf.field(:first_name)
+  ensure
+    reloaded_pdf&.close
   end
 
   def test_save_as_with_same_path
@@ -96,9 +100,11 @@ class PdfSaveTest < PdfTestBase
     @pdf.save_as(@tmp, flatten: true)
 
     reloaded_pdf = FillablePDF.new(@tmp)
+    reloaded_pdf.close
 
     assert_equal 0, reloaded_pdf.field_count
-    refute_predicate reloaded_pdf, :any_fields?
+    assert_empty reloaded_pdf.names
+    assert_empty reloaded_pdf.fields
   ensure
     reloaded_pdf&.close
   end
