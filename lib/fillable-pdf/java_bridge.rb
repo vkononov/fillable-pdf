@@ -108,6 +108,21 @@ class FillablePDF
     MAX_PENDING_CONNECTIONS = 64
     SHUTDOWN_TIMEOUT = 1
 
+    # Build the finalizer on the class so Ruby can collect the runtime.
+    def self.socket_finalizer(socket)
+      owner_pid = Process.pid
+      proc { close_socket(socket) if Process.pid == owner_pid }
+    end
+
+    def self.close_socket(socket)
+      # Send EOF even if a forked child still holds the socket.
+      socket.close_write if socket && !socket.closed?
+    rescue IOError, SystemCallError
+      nil
+    ensure
+      socket.close if socket && !socket.closed?
+    end
+
     def initialize
       @io = nil
       @waiter = nil
@@ -123,7 +138,7 @@ class FillablePDF
           @io.write(client_token)
         end
       end
-      @io
+      @io.tap { |socket| ObjectSpace.define_finalizer(self, self.class.socket_finalizer(socket)) }
     rescue HelperTimeout => e
       raise FileOperationError, e.message
     end
@@ -131,7 +146,7 @@ class FillablePDF
     def close(force: false)
       terminate_helper if force
     ensure
-      close_socket
+      self.class.close_socket(@io)
       reap_helper
     end
 
@@ -200,15 +215,6 @@ class FillablePDF
       Process.kill('KILL', @waiter.pid) if @waiter&.alive?
     rescue Errno::ESRCH
       nil
-    end
-
-    def close_socket
-      # Send EOF even if a forked child still holds the socket.
-      @io.close_write if @io && !@io.closed?
-    rescue IOError, SystemCallError
-      nil
-    ensure
-      @io.close if @io && !@io.closed?
     end
 
     def reap_helper
