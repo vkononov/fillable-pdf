@@ -8,9 +8,9 @@ class JavaRuntimeTest < Minitest::Test
     bridge = Thread.new do
       pdf = FillablePDF.new('test/files/filled-out.pdf')
       puts pdf.field(:first_name)
-      pdf.instance_variable_get(:@bridge)
-    ensure
+      opened_bridge = pdf.instance_variable_get(:@bridge)
       pdf = nil
+      opened_bridge
     end.value
     waiter = bridge.instance_variable_get(:@runtime).instance_variable_get(:@waiter)
 

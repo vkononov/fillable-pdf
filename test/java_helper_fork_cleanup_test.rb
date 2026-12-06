@@ -14,10 +14,10 @@ class JavaHelperForkCleanupTest < Minitest::Test
           reader.read
           abort 'Inherited PDF was open' unless pdf.closed?
         end
-        [child_pid, pdf.instance_variable_get(:@bridge)]
-      ensure
+        bridge = pdf.instance_variable_get(:@bridge)
         # The fork block captures this local. Clear the parent's copy before forcing GC.
         pdf = nil
+        [child_pid, bridge]
       end.value
       reader.close
       begin
