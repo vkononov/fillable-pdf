@@ -13,13 +13,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   def initialize(file_path)
     @file_path = file_path
     @source_path = existing_path(file_path)
-    begin
-      @bridge = JavaBridge.new(@source_path)
-    rescue HelperLimitError
-      raise
-    rescue StandardError => e
-      handle_pdf_open_error(e)
-    end
+    @bridge = open_bridge
   end
 
   ##
@@ -281,6 +275,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     true
   ensure
     @bridge = nil
+    @helper_owner = nil
   end
 
   ##
@@ -293,6 +288,20 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   private
+
+  def open_bridge
+    bridge = JavaBridge.new(@source_path)
+    @helper_owner = Object.new
+    bridge.release_with(@helper_owner)
+    opened = true
+    bridge
+  rescue HelperLimitError
+    raise
+  rescue StandardError => e
+    handle_pdf_open_error(e)
+  ensure
+    bridge&.close unless opened
+  end
 
   def existing_path(file_path)
     File.realpath(file_path)
@@ -345,6 +354,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     raise FileOperationError, "Failed to finalize document: #{e.message}"
   ensure
     @bridge = nil
+    @helper_owner = nil
   end
 
   def snapshot_before_close(bridge)

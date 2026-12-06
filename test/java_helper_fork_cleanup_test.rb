@@ -7,20 +7,22 @@ class JavaHelperForkCleanupTest < Minitest::Test
     source = 'test/files/filled-out.pdf'
     GC.disable
     IO.pipe do |reader, writer|
-      child = Thread.new do
+      child, bridge = Thread.new do
         pdf = FillablePDF.new(source)
         child_pid = fork do
           writer.close
           reader.read
           abort 'Inherited PDF was open' unless pdf.closed?
         end
+        [child_pid, pdf.instance_variable_get(:@bridge)]
+      ensure
         # The fork block captures this local. Clear the parent's copy before forcing GC.
         pdf = nil
-        child_pid
       end.value
       reader.close
       begin
         reopened = FillablePDF.new(source)
+        abort 'Abandoned document left its socket open' unless bridge.instance_variable_get(:@io).closed?
         puts reopened.field(:first_name)
       ensure
         writer.close

@@ -5,12 +5,14 @@ require 'tmpdir'
 
 class JavaRuntimeTest < Minitest::Test
   READ_AND_RELEASE = <<~RUBY
-    waiter = Thread.new do
+    bridge = Thread.new do
       pdf = FillablePDF.new('test/files/filled-out.pdf')
       puts pdf.field(:first_name)
-      bridge = pdf.instance_variable_get(:@bridge)
-      bridge.instance_variable_get(:@runtime).instance_variable_get(:@waiter)
+      pdf.instance_variable_get(:@bridge)
+    ensure
+      pdf = nil
     end.value
+    waiter = bridge.instance_variable_get(:@runtime).instance_variable_get(:@waiter)
 
     Timeout.timeout(10, RuntimeError, 'Java helper did not exit after the document was abandoned') do
       while waiter.alive?
@@ -19,6 +21,7 @@ class JavaRuntimeTest < Minitest::Test
       end
     end
     raise 'Java helper did not exit successfully' unless waiter.value.success?
+    raise 'Abandoned document left its socket open' unless bridge.instance_variable_get(:@io).closed?
 
     puts 'Helper reaped'
   RUBY

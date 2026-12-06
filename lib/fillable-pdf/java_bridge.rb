@@ -109,7 +109,7 @@ class FillablePDF
     MAX_PENDING_CONNECTIONS = 64
     SHUTDOWN_TIMEOUT = 1
 
-    # Build the finalizer on the class so Ruby can collect the runtime.
+    # Keep the finalizer independent of the document that owns the socket.
     def self.socket_finalizer(socket)
       owner_pid = Process.pid
       proc { close_socket(socket, shutdown: Process.pid == owner_pid) }
@@ -139,7 +139,7 @@ class FillablePDF
           @io.write(client_token)
         end
       end
-      @io.tap { |socket| ObjectSpace.define_finalizer(self, self.class.socket_finalizer(socket)) }
+      @io
     rescue HelperTimeout => e
       raise FileOperationError, e.message
     end
@@ -273,15 +273,16 @@ class FillablePDF
       request('fields', SNAPSHOT_BYTE_LIMIT.to_s, reply_limit: SNAPSHOT_BYTE_LIMIT)
     end
 
+    def release_with(owner)
+      ObjectSpace.define_finalizer(owner, JavaRuntime.socket_finalizer(@io))
+    end
+
     def closed?
       inherited? || @io.nil? || @io.closed? || @runtime.exited?
     end
 
     def close
-      if inherited?
-        @io.close unless @io.closed?
-        return
-      end
+      return JavaRuntime.close_socket(@io, shutdown: false) if inherited?
 
       @lock.synchronize do
         begin
