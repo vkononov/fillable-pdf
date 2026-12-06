@@ -2,6 +2,7 @@ require 'monitor'
 require 'securerandom'
 require 'socket'
 require 'timeout'
+require 'weakref'
 require_relative 'errors'
 
 class FillablePDF
@@ -32,13 +33,6 @@ class FillablePDF
         nil
       ensure
         socket&.close
-      end
-
-      def track_owner(owner)
-        # The watcher can count the weak entry without reading the owner back.
-        owners = ObjectSpace::WeakMap.new
-        owners[owner] = owner
-        owners
       end
 
       private
@@ -158,10 +152,10 @@ class FillablePDF
       @waiter&.alive? == false
     end
 
-    def watch_owner(owners)
+    def watch_owner(owner)
       Thread.new do
         until @io.closed? || exited?
-          break close unless owners.size.positive?
+          break close unless owner.weakref_alive?
 
           sleep OWNER_POLL_INTERVAL
         end
@@ -287,7 +281,7 @@ class FillablePDF
     end
 
     def release_with(owner)
-      @runtime.watch_owner(JavaHelpers.track_owner(owner))
+      @runtime.watch_owner(WeakRef.new(owner))
     end
 
     def closed?
