@@ -86,6 +86,15 @@ class PdfErrorTest < PdfTestBase
     assert_raises(FillablePDF::FileOperationError) { @pdf.fields }
   end
 
+  def test_helper_exit_closes_its_socket_while_the_document_is_still_referenced
+    socket = @pdf.instance_variable_get(:@bridge).instance_variable_get(:@io)
+    stop_java_helper
+
+    Timeout.timeout(5) { sleep 0.05 until socket.closed? }
+
+    assert_predicate @pdf, :closed?
+  end
+
   def test_save_as_into_missing_directory_raises
     missing_path = File.join(Dir.tmpdir, SecureRandom.uuid, 'out.pdf')
 

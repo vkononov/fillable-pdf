@@ -77,12 +77,29 @@ class JavaHelperForkCleanupTest < Minitest::Test
     end
   RUBY
 
+  EXIT_WITH_INHERITED_SOCKET = <<~RUBY
+    pdf = FillablePDF.new('test/files/filled-out.pdf')
+    unused_child = fork { exit }
+    abort 'Child failed' unless Process.wait2(unused_child).last.success?
+    abort 'Child exit closed the parent helper' unless pdf.field(:first_name) == 'Test'
+
+    fork do
+      socket = pdf.instance_variable_get(:@bridge).instance_variable_get(:@io)
+      abort 'Helper outlived the owning process' unless IO.select([socket], nil, nil, 5) && socket.eof?
+      puts 'Test'
+    end
+  RUBY
+
   def test_abandoned_document_releases_its_slot_while_a_forked_child_holds_it
     assert_fork_cleanup(REOPEN_AFTER_ABANDONMENT)
   end
 
   def test_child_collects_the_inherited_socket_without_shutting_down_the_parent_helper
     assert_fork_cleanup(COLLECT_IN_CHILD)
+  end
+
+  def test_only_the_owning_process_shuts_down_the_helper_at_exit
+    assert_fork_cleanup(EXIT_WITH_INHERITED_SOCKET)
   end
 
   private
@@ -97,6 +114,6 @@ class JavaHelperForkCleanupTest < Minitest::Test
     )
 
     assert_predicate status, :success?, error
-    assert_equal "Test\n", output
+    assert_equal "Test\n", output, error
   end
 end

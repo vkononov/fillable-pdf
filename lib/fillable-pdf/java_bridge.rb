@@ -16,13 +16,18 @@ class FillablePDF
     SLOT_POLL_INTERVAL = 0.05
     SLOT_COLLECTION_INTERVAL = 1
     SPAWN_LOCK = Mutex.new
+    # A forked child can collect inherited runtimes even while this registry exists.
+    @runtimes = ObjectSpace::WeakMap.new
 
     class << self
-      def spawn(port, helper_token, client_token, &register)
+      def spawn(runtime, port, helper_token, client_token)
         IO.pipe do |reader, writer|
           writer.puts(port, helper_token, client_token)
           writer.close
-          spawn_with_limit(reader, &register)
+          spawn_with_limit(reader) do |waiter|
+            yield waiter
+            track(runtime)
+          end
         end
       end
 
@@ -37,9 +42,25 @@ class FillablePDF
 
       private
 
+      def track(runtime)
+        @runtimes[runtime] = runtime
+        return if @exit_hook_registered
+
+        @exit_hook_registered = true
+        at_exit { close_owned_runtimes }
+      end
+
+      def close_owned_runtimes
+        runtimes = SPAWN_LOCK.synchronize do
+          @exit_hook_registered = false
+          @runtimes.keys
+        end
+        runtimes.each { |runtime| runtime.close(force: true) if runtime.owner_pid == Process.pid }
+      end
+
       def spawn_with_limit(reader, &register)
         limit = helper_limit
-        return start(reader, &register) unless limit
+        return SPAWN_LOCK.synchronize { start(reader, &register) } unless limit
 
         deadline = monotonic_time + SLOT_TIMEOUT
         loop do
@@ -120,7 +141,10 @@ class FillablePDF
     SHUTDOWN_TIMEOUT = 1
     OWNER_POLL_INTERVAL = 0.05
 
+    attr_reader :owner_pid
+
     def initialize
+      @owner_pid = Process.pid
       @io = nil
       @waiter = nil
     end
@@ -130,7 +154,7 @@ class FillablePDF
       client_token = SecureRandom.hex(32)
       TCPServer.open(LOOPBACK, 0) do |server|
         # Slot reclamation can trigger GC before Timeout starts its timer thread.
-        JavaHelpers.spawn(server.addr[1], helper_token, client_token) { |waiter| @waiter = waiter }
+        JavaHelpers.spawn(self, server.addr[1], helper_token, client_token) { |waiter| @waiter = waiter }
         Timeout.timeout(CONNECT_TIMEOUT, HelperTimeout, 'The Java PDF helper did not connect') do
           await_connection(server, helper_token)
           @io.write(client_token)
@@ -152,13 +176,10 @@ class FillablePDF
       @waiter&.alive? == false
     end
 
-    def watch_owner(owner)
+    def watch_owner(owner, lock)
       Thread.new do
-        until @io.closed? || exited?
-          break close unless owner.weakref_alive?
-
-          sleep OWNER_POLL_INTERVAL
-        end
+        sleep OWNER_POLL_INTERVAL until @io.closed? || exited? || !owner.weakref_alive?
+        lock.synchronize { close unless @io.closed? }
       end
     end
 
@@ -251,7 +272,6 @@ class FillablePDF
     end
 
     def initialize(path = nil)
-      @owner_pid = Process.pid
       @lock = Monitor.new
       @runtime = JavaRuntime.new
       @io = @runtime.connect
@@ -281,7 +301,7 @@ class FillablePDF
     end
 
     def release_with(owner)
-      @runtime.watch_owner(WeakRef.new(owner))
+      @runtime.watch_owner(WeakRef.new(owner), @lock)
     end
 
     def closed?
@@ -303,7 +323,7 @@ class FillablePDF
     private
 
     def inherited?
-      @owner_pid != Process.pid
+      @runtime.owner_pid != Process.pid
     end
 
     # Base64 keeps tabs and line breaks in field data separate from the protocol.

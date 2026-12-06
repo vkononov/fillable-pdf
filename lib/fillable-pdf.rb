@@ -31,9 +31,10 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Integer] the number of fields
   #
   def field_count
-    return names.size if @bridge.nil?
+    bridge = @bridge
+    return names.size unless bridge
 
-    @bridge.request('count').first.to_i
+    bridge.request('count').first.to_i
   end
 
   ##
@@ -51,9 +52,10 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def field(key)
-    return closed_field(key).first.dup if @bridge.nil?
+    bridge = @bridge
+    return closed_field(key).first.dup unless bridge
 
-    @bridge.request('value', key.to_s).first
+    bridge.request('value', key.to_s).first
   end
 
   ##
@@ -64,9 +66,10 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def field_type(key)
-    return closed_field(key).last.dup if @bridge.nil?
+    bridge = @bridge
+    return closed_field(key).last.dup unless bridge
 
-    @bridge.request('type', key.to_s).first
+    bridge.request('type', key.to_s).first
   end
 
   ##
@@ -75,9 +78,10 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Hash{Symbol => String}] hash of field keys (as symbols) and values
   #
   def fields
-    return closed_fields.transform_values { |entry| entry.first.dup } if @bridge.nil?
+    bridge = @bridge
+    return closed_fields.transform_values { |entry| entry.first.dup } unless bridge
 
-    unpack_fields(@bridge.request('fields')).transform_values(&:first)
+    unpack_fields(bridge.request('fields')).transform_values(&:first)
   end
 
   ##
@@ -91,14 +95,14 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def set_field(key, value, generate_appearance: nil)
-    ensure_document_open
+    bridge = ensure_document_open
     validate_input(key, value)
     unless [nil, true, false].include?(generate_appearance)
       raise InvalidArgumentError, 'Generate appearance must be true, false, or nil'
     end
 
     appearance = generate_appearance.nil? ? 'default' : generate_appearance.to_s
-    @bridge.request('set', key.to_s, value.to_s, appearance)
+    bridge.request('set', key.to_s, value.to_s, appearance)
     self
   end
 
@@ -114,8 +118,8 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FileOperationError] if the image file or field cannot be used
   #
   def set_image(key, file_path)
-    ensure_document_open
-    place_image('image', key, existing_path(file_path))
+    bridge = ensure_document_open
+    place_image(bridge, 'image', key, existing_path(file_path))
   end
 
   ##
@@ -131,12 +135,12 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FileOperationError] if the image data or field cannot be used
   #
   def set_image_base64(key, base64_image_data)
-    ensure_document_open
+    bridge = ensure_document_open
     unless base64_image_data.is_a?(String) && base64_image_data.ascii_only?
       raise InvalidArgumentError, 'Invalid base64 data'
     end
 
-    place_image('image_base64', key, base64_image_data)
+    place_image(bridge, 'image_base64', key, base64_image_data)
   end
 
   ##
@@ -164,10 +168,10 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [InvalidArgumentError] if the new field name already exists
   #
   def rename_field(old_key, new_key)
-    ensure_document_open
+    bridge = ensure_document_open
     validate_field_name(old_key)
     validate_field_name(new_key)
-    @bridge.request('rename', old_key.to_s, new_key.to_s)
+    bridge.request('rename', old_key.to_s, new_key.to_s)
     self
   rescue FileOperationError => e
     raise FileOperationError, "Unable to rename field `#{old_key}` to `#{new_key}`: #{e.message}"
@@ -181,9 +185,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @raise [FieldNotFoundError] if the field does not exist
   #
   def remove_field(key)
-    ensure_document_open
+    bridge = ensure_document_open
     validate_field_name(key)
-    @bridge.request('remove', key.to_s)
+    bridge.request('remove', key.to_s)
     self
   end
 
@@ -193,7 +197,8 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #   @return [Array<Symbol>] array of field names as symbols
   #
   def names
-    return @bridge.request('names').map(&:to_sym) if @bridge
+    bridge = @bridge
+    return bridge.request('names').map(&:to_sym) if bridge
 
     @closed_fields&.keys || @closed_names&.dup || raise(FileOperationError, 'Closed PDF field names are unavailable')
   end
@@ -284,7 +289,8 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   # @return [Boolean] true if document is closed, false otherwise
   #
   def closed?
-    @bridge.nil? || @bridge.closed?
+    bridge = @bridge
+    bridge.nil? || bridge.closed?
   end
 
   private
@@ -311,8 +317,8 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     raise FileOperationError, "Unable to resolve file <#{file_path}>: #{e.message}"
   end
 
-  def place_image(command, key, data)
-    @bridge.request(command, key.to_s, data)
+  def place_image(bridge, command, key, data)
+    bridge.request(command, key.to_s, data)
     self
   rescue FieldNotFoundError => e
     raise FileOperationError, "Failed to set image for field '#{key}': #{e.message}"
@@ -346,7 +352,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def finalize(output:, flatten:)
-    @bridge.close do |bridge|
+    ensure_document_open.close do |bridge|
       cache_closed_fields(bridge)
       bridge.request('save', flatten ? 'true' : 'false', output: output)
     end
@@ -408,7 +414,10 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def ensure_document_open
-    raise FileOperationError, 'Cannot perform operation on a closed PDF document' if closed?
+    bridge = @bridge
+    raise FileOperationError, 'Cannot perform operation on a closed PDF document' if bridge.nil? || bridge.closed?
+
+    bridge
   end
 
   def handle_pdf_open_error(err)

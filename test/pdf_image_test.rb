@@ -25,6 +25,21 @@ class PdfImageTest < PdfTestBase
     assert_match 'is not found', err.message
   end
 
+  def test_set_image_rejects_an_edit_when_close_finishes_during_path_resolution
+    path, path_requested, resume_edit = pausable_image_path
+    editor = Thread.new do
+      assert_raises(FillablePDF::FileOperationError) { @pdf.set_image(:signature, path) }
+    end
+    Timeout.timeout(5) { path_requested.pop }
+    @pdf.close
+    resume_edit << true
+
+    editor.value
+  ensure
+    resume_edit&.push(true)
+    editor&.join
+  end
+
   def test_set_image_follows_a_symlink_before_resolving_parent_traversal
     Dir.mktmpdir do |directory|
       FileUtils.mkdir_p(File.join(directory, 'actual', 'nested'))
@@ -92,5 +107,19 @@ class PdfImageTest < PdfTestBase
     assert_operator File.size(@tmp), :positive?
   ensure
     pdf&.close
+  end
+
+  private
+
+  def pausable_image_path
+    path_requested = Queue.new
+    resume_edit = Queue.new
+    path = Object.new
+    path.define_singleton_method(:to_path) do
+      path_requested << true
+      resume_edit.pop
+      'test/files/signature.png'
+    end
+    [path, path_requested, resume_edit]
   end
 end
