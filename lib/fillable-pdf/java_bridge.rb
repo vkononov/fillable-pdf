@@ -12,6 +12,7 @@ class FillablePDF
     DEFAULT_HELPER_LIMIT = 4
     SLOT_TIMEOUT = 2
     SLOT_POLL_INTERVAL = 0.05
+    SLOT_COLLECTION_INTERVAL = 1
     SPAWN_LOCK = Mutex.new
 
     class << self
@@ -34,6 +35,7 @@ class FillablePDF
           waiter = try_spawn(reader, limit, &register)
           return waiter if waiter
 
+          GC.start if reserve_collection(deadline)
           wait_for_slot(deadline, limit)
         end
       end
@@ -55,6 +57,17 @@ class FillablePDF
             @helpers << waiter
             yield waiter
           end
+        end
+      end
+
+      def reserve_collection(deadline)
+        SPAWN_LOCK.synchronize do
+          now = monotonic_time
+          return false if now >= deadline
+          return false if @next_slot_collection && now < @next_slot_collection
+
+          @next_slot_collection = now + SLOT_COLLECTION_INTERVAL
+          true
         end
       end
 

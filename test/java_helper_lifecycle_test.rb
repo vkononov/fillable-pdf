@@ -74,6 +74,16 @@ class JavaHelperLifecycleTest < Minitest::Test
     assert_equal "Java PDF helper limit reached (4 per Ruby process)\nTest Test Test Test\n", output
   end
 
+  def test_sequential_reads_reclaim_abandoned_documents_at_the_helper_limit
+    output, error, status = require_gem(<<~RUBY, limit: nil)
+      GC.disable
+      5.times { puts FillablePDF.new('test/files/filled-out.pdf').field(:first_name) }
+    RUBY
+
+    assert_predicate status, :success?, error
+    assert_equal "Test\n" * 5, output
+  end
+
   def test_unlimited_configuration_allows_more_than_the_default_limit
     output, error, status = require_gem(OPEN_FIVE_DOCUMENTS, limit: 'unlimited')
 
