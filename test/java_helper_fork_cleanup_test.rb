@@ -3,27 +3,32 @@ require 'open3'
 require 'rbconfig'
 
 class JavaHelperForkCleanupTest < Minitest::Test
-  REOPEN_AFTER_ABANDONMENT = <<~RUBY
+  REOPEN_AFTER_ABANDONMENT = <<~'RUBY'
     source = 'test/files/filled-out.pdf'
     GC.disable
+    documents = []
+    bridge = Thread.new do
+      documents << FillablePDF.new(source)
+      documents.first.instance_variable_get(:@bridge)
+    end.value
+
     IO.pipe do |reader, writer|
-      child, bridge = Thread.new do
-        pdf = FillablePDF.new(source)
-        child_pid = fork do
-          writer.close
-          reader.read
-          abort 'Inherited PDF was open' unless pdf.closed?
-        end
-        bridge = pdf.instance_variable_get(:@bridge)
-        # The fork block captures this local. Clear the parent's copy before forcing GC.
-        pdf = nil
-        [child_pid, bridge]
-      end.value
+      child = fork do
+        writer.close
+        reader.read
+        abort 'Inherited PDF was open' unless documents.first.closed?
+      end
       reader.close
+      # The child keeps its copy of the array after the parent drops the PDF.
+      documents.clear
       begin
         reopened = FillablePDF.new(source)
         abort 'Abandoned document left its socket open' unless bridge.instance_variable_get(:@io).closed?
         puts reopened.field(:first_name)
+      rescue FillablePDF::HelperLimitError => e
+        socket_closed = bridge.instance_variable_get(:@io).closed?
+        helper_exited = bridge.instance_variable_get(:@runtime).exited?
+        abort "#{e.message}. Old socket closed: #{socket_closed}. Old helper exited: #{helper_exited}."
       ensure
         writer.close
         abort 'Child failed' unless Process.wait2(child).last.success?

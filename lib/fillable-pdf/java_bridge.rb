@@ -2,7 +2,6 @@ require 'monitor'
 require 'securerandom'
 require 'socket'
 require 'timeout'
-require 'weakref'
 require_relative 'errors'
 
 class FillablePDF
@@ -33,6 +32,13 @@ class FillablePDF
         nil
       ensure
         socket&.close
+      end
+
+      def track_owner(owner)
+        # The watcher can count the weak entry without reading the owner back.
+        owners = ObjectSpace::WeakMap.new
+        owners[owner] = owner
+        owners
       end
 
       private
@@ -129,8 +135,9 @@ class FillablePDF
       helper_token = SecureRandom.hex(32)
       client_token = SecureRandom.hex(32)
       TCPServer.open(LOOPBACK, 0) do |server|
+        # Slot reclamation can trigger GC before Timeout starts its timer thread.
+        JavaHelpers.spawn(server.addr[1], helper_token, client_token) { |waiter| @waiter = waiter }
         Timeout.timeout(CONNECT_TIMEOUT, HelperTimeout, 'The Java PDF helper did not connect') do
-          JavaHelpers.spawn(server.addr[1], helper_token, client_token) { |waiter| @waiter = waiter }
           await_connection(server, helper_token)
           @io.write(client_token)
         end
@@ -151,10 +158,10 @@ class FillablePDF
       @waiter&.alive? == false
     end
 
-    def watch_owner(owner)
+    def watch_owner(owners)
       Thread.new do
         until @io.closed? || exited?
-          break JavaHelpers.close_socket(@io) unless owner.weakref_alive?
+          break close unless owners.size.positive?
 
           sleep OWNER_POLL_INTERVAL
         end
@@ -280,7 +287,7 @@ class FillablePDF
     end
 
     def release_with(owner)
-      @runtime.watch_owner(WeakRef.new(owner))
+      @runtime.watch_owner(JavaHelpers.track_owner(owner))
     end
 
     def closed?
