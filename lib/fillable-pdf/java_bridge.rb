@@ -2,6 +2,7 @@ require 'monitor'
 require 'securerandom'
 require 'socket'
 require 'timeout'
+require 'weakref'
 require_relative 'errors'
 
 class FillablePDF
@@ -23,6 +24,15 @@ class FillablePDF
           writer.close
           spawn_with_limit(reader, &register)
         end
+      end
+
+      def close_socket(socket, shutdown: true)
+        # Send EOF even if a forked child still holds the socket.
+        socket.shutdown(Socket::SHUT_WR) if shutdown && socket && !socket.closed?
+      rescue IOError, SystemCallError
+        nil
+      ensure
+        socket&.close
       end
 
       private
@@ -108,21 +118,7 @@ class FillablePDF
     CONNECT_TIMEOUT = 15
     MAX_PENDING_CONNECTIONS = 64
     SHUTDOWN_TIMEOUT = 1
-
-    # Keep the finalizer independent of the document that owns the socket.
-    def self.socket_finalizer(socket)
-      owner_pid = Process.pid
-      proc { close_socket(socket, shutdown: Process.pid == owner_pid) }
-    end
-
-    def self.close_socket(socket, shutdown: true)
-      # Send EOF even if a forked child still holds the socket.
-      socket.shutdown(Socket::SHUT_WR) if shutdown && socket && !socket.closed?
-    rescue IOError, SystemCallError
-      nil
-    ensure
-      socket.close if socket && !socket.closed?
-    end
+    OWNER_POLL_INTERVAL = 0.05
 
     def initialize
       @io = nil
@@ -147,12 +143,22 @@ class FillablePDF
     def close(force: false)
       terminate_helper if force
     ensure
-      self.class.close_socket(@io)
+      JavaHelpers.close_socket(@io)
       reap_helper
     end
 
     def exited?
       @waiter&.alive? == false
+    end
+
+    def watch_owner(owner)
+      Thread.new do
+        until @io.closed? || exited?
+          break JavaHelpers.close_socket(@io) unless owner.weakref_alive?
+
+          sleep OWNER_POLL_INTERVAL
+        end
+      end
     end
 
     private
@@ -274,7 +280,7 @@ class FillablePDF
     end
 
     def release_with(owner)
-      ObjectSpace.define_finalizer(owner, JavaRuntime.socket_finalizer(@io))
+      @runtime.watch_owner(WeakRef.new(owner))
     end
 
     def closed?
@@ -282,7 +288,7 @@ class FillablePDF
     end
 
     def close
-      return JavaRuntime.close_socket(@io, shutdown: false) if inherited?
+      return JavaHelpers.close_socket(@io, shutdown: false) if inherited?
 
       @lock.synchronize do
         begin
