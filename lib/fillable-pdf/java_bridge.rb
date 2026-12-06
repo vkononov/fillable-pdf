@@ -1,3 +1,4 @@
+require 'monitor'
 require 'securerandom'
 require 'socket'
 require 'timeout'
@@ -111,12 +112,12 @@ class FillablePDF
     # Build the finalizer on the class so Ruby can collect the runtime.
     def self.socket_finalizer(socket)
       owner_pid = Process.pid
-      proc { close_socket(socket) if Process.pid == owner_pid }
+      proc { close_socket(socket, shutdown: Process.pid == owner_pid) }
     end
 
-    def self.close_socket(socket)
+    def self.close_socket(socket, shutdown: true)
       # Send EOF even if a forked child still holds the socket.
-      socket.close_write if socket && !socket.closed?
+      socket.shutdown(Socket::SHUT_WR) if shutdown && socket && !socket.closed?
     rescue IOError, SystemCallError
       nil
     ensure
@@ -244,7 +245,7 @@ class FillablePDF
 
     def initialize(path = nil)
       @owner_pid = Process.pid
-      @lock = Mutex.new
+      @lock = Monitor.new
       @runtime = JavaRuntime.new
       @io = @runtime.connect
       if path
@@ -282,7 +283,13 @@ class FillablePDF
         return
       end
 
-      @lock.synchronize { @runtime.close }
+      @lock.synchronize do
+        begin
+          yield self if block_given?
+        ensure
+          @runtime.close
+        end
+      end
     end
 
     private

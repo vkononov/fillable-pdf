@@ -5,25 +5,20 @@ require 'tmpdir'
 
 class JavaRuntimeTest < Minitest::Test
   READ_AND_RELEASE = <<~RUBY
-    require 'weakref'
-
-    def wait_for_collection(socket)
-      Timeout.timeout(5, RuntimeError, 'Ruby kept the abandoned PDF socket alive') do
-        GC.start while socket.weakref_alive?
-      end
-    end
-
-    # The opener's stack goes away when the thread exits, so conservative GC cannot retain its socket.
-    socket, waiter = Thread.new do
+    waiter = Thread.new do
       pdf = FillablePDF.new('test/files/filled-out.pdf')
       puts pdf.field(:first_name)
       bridge = pdf.instance_variable_get(:@bridge)
-      waiter = bridge.instance_variable_get(:@runtime).instance_variable_get(:@waiter)
-      [WeakRef.new(bridge.instance_variable_get(:@io)), waiter]
+      bridge.instance_variable_get(:@runtime).instance_variable_get(:@waiter)
     end.value
 
-    wait_for_collection(socket)
-    raise 'Java helper did not exit successfully after the socket was collected' unless waiter.join(10)&.value&.success?
+    Timeout.timeout(10, RuntimeError, 'Java helper did not exit after the document was abandoned') do
+      while waiter.alive?
+        GC.start
+        waiter.join(0.05)
+      end
+    end
+    raise 'Java helper did not exit successfully' unless waiter.value.success?
 
     puts 'Helper reaped'
   RUBY

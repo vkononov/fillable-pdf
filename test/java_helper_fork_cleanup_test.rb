@@ -9,11 +9,14 @@ class JavaHelperForkCleanupTest < Minitest::Test
     IO.pipe do |reader, writer|
       child = Thread.new do
         pdf = FillablePDF.new(source)
-        fork do
+        child_pid = fork do
           writer.close
           reader.read
           abort 'Inherited PDF was open' unless pdf.closed?
         end
+        # The fork block captures this local. Clear the parent's copy before forcing GC.
+        pdf = nil
+        child_pid
       end.value
       reader.close
       begin

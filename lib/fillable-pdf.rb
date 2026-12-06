@@ -277,16 +277,10 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   # @return [Boolean] true if document is closed
   #
   def close
-    return true if closed?
-
-    cache_closed_fields
-    true
-  rescue FileOperationError
-    raise unless closed?
-
+    @bridge&.close { |bridge| snapshot_before_close(bridge) }
     true
   ensure
-    stop_bridge
+    @bridge = nil
   end
 
   ##
@@ -343,35 +337,37 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def finalize(output:, flatten:)
-    cache_closed_fields
-    @bridge.request('save', flatten ? 'true' : 'false', output: output)
+    @bridge.close do |bridge|
+      cache_closed_fields(bridge)
+      bridge.request('save', flatten ? 'true' : 'false', output: output)
+    end
   rescue StandardError => e
     raise FileOperationError, "Failed to finalize document: #{e.message}"
-  ensure
-    stop_bridge
-  end
-
-  def stop_bridge
-    @bridge&.close
   ensure
     @bridge = nil
   end
 
-  def cache_closed_fields
-    entries = closed_field_entries
+  def snapshot_before_close(bridge)
+    cache_closed_fields(bridge) unless bridge.closed?
+  rescue FileOperationError
+    raise unless bridge.closed?
+  end
+
+  def cache_closed_fields(bridge)
+    entries = closed_field_entries(bridge)
     if entries
       @closed_fields = unpack_fields(entries)
     else
-      @closed_names = names
+      @closed_names = bridge.request('names').map(&:to_sym)
       @closed_fields = nil
     end
   end
 
-  def closed_field_entries
-    entries = @bridge.snapshot
+  def closed_field_entries(bridge)
+    entries = bridge.snapshot
     entries unless entries == [nil]
   rescue FileOperationError
-    raise if closed?
+    raise if bridge.closed?
 
     nil
   end

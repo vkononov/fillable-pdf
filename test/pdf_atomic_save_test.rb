@@ -48,7 +48,51 @@ class PdfAtomicSaveTest < PdfTestBase
     end
   end
 
+  def test_concurrent_edit_cannot_change_the_saved_pdf_after_its_snapshot
+    assert_kind_of FillablePDF::FileOperationError, save_with_concurrent_edit
+    reopened = FillablePDF.new(@tmp)
+
+    assert_equal 'Test', reopened.field(:first_name)
+    assert_equal reopened.field(:first_name), @pdf.field(:first_name)
+  ensure
+    reopened&.close
+  end
+
   private
+
+  def save_with_concurrent_edit
+    snapshot_ready, resume_save = pause_after_snapshot
+    saver = Thread.new { @pdf.save_as(@tmp) }
+    Timeout.timeout(5) { snapshot_ready.pop }
+    editor = Thread.new { attempt_edit }
+    Timeout.timeout(5) { Thread.pass until editor.stop? }
+    resume_save << true
+    saver.value
+    editor.value
+  ensure
+    resume_save&.push(true)
+    saver&.join
+    editor&.join
+  end
+
+  def pause_after_snapshot
+    snapshot_ready = Queue.new
+    resume_save = Queue.new
+    @pdf.singleton_class.prepend(Module.new do
+      define_method(:cache_closed_fields) do |*args|
+        super(*args)
+        snapshot_ready << true
+        resume_save.pop
+      end
+    end)
+    [snapshot_ready, resume_save]
+  end
+
+  def attempt_edit
+    @pdf.set_field(:first_name, 'Concurrent edit')
+  rescue FillablePDF::FileOperationError => e
+    e
+  end
 
   def prepare_symlinked_source(directory)
     source = File.join(directory, 'actual', 'source.pdf')
