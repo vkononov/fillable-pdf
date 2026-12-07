@@ -78,8 +78,11 @@ public final class FillablePdfBridge {
     }
 
     private static void watchOwner(long pid) throws ReflectiveOperationException {
+        if (File.separatorChar == '/') {
+            // A zombie can keep ProcessHandle.onExit pending until its parent reaps it.
+            watchUnixOwner(pid);
+        }
         try {
-            // ProcessHandle is available at runtime on Java 9 and later.
             Class<?> processHandle = Class.forName("java.lang.ProcessHandle");
             Optional<?> owner = (Optional<?>) processHandle.getMethod("of", long.class).invoke(null, pid);
             if (owner.isPresent()) {
@@ -89,9 +92,7 @@ public final class FillablePdfBridge {
                 Runtime.getRuntime().halt(0);
             }
         } catch (ClassNotFoundException java8) {
-            if (File.separatorChar == '/') {
-                watchUnixOwner(pid);
-            }
+            // Java 8 uses Unix process polling where available.
         }
     }
 
