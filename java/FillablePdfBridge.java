@@ -47,7 +47,8 @@ import java.util.concurrent.CompletableFuture;
 
 public final class FillablePdfBridge {
     private static final int AUTH_TIMEOUT_MILLIS = 15_000;
-    private static final int OWNER_POLL_MILLIS = 500;
+    private static final int OWNER_PROC_POLL_MILLIS = 500;
+    private static final int OWNER_PS_POLL_MILLIS = 2_000;
     private final PdfDocument document;
     private final ByteArrayOutputStream pdfBytes = new ByteArrayOutputStream();
     private final PdfAcroForm form;
@@ -102,8 +103,10 @@ public final class FillablePdfBridge {
     private static void watchUnixOwner(long pid) {
         Thread watcher = new Thread(() -> {
             try {
-                while (unixOwnerAlive(pid)) {
-                    Thread.sleep(OWNER_POLL_MILLIS);
+                boolean useProc = Files.isDirectory(Paths.get("/proc/self"));
+                int pollMillis = useProc ? OWNER_PROC_POLL_MILLIS : OWNER_PS_POLL_MILLIS;
+                while (unixOwnerAlive(pid, useProc)) {
+                    Thread.sleep(pollMillis);
                 }
                 Runtime.getRuntime().halt(0);
             } catch (IOException unavailable) {
@@ -116,8 +119,8 @@ public final class FillablePdfBridge {
         watcher.start();
     }
 
-    private static boolean unixOwnerAlive(long pid) throws IOException {
-        if (Files.isDirectory(Paths.get("/proc/self"))) {
+    private static boolean unixOwnerAlive(long pid, boolean useProc) throws IOException {
+        if (useProc) {
             Path stat = Paths.get("/proc", Long.toString(pid), "stat");
             try {
                 String state = new String(Files.readAllBytes(stat), StandardCharsets.US_ASCII);
