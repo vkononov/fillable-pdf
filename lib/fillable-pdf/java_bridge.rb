@@ -2,24 +2,11 @@ require 'monitor'
 require 'securerandom'
 require 'socket'
 require 'timeout'
+require 'weakref'
 require_relative 'errors'
 
 class FillablePDF
   class HelperTimeout < StandardError; end
-
-  class HelperLifetime
-    def initialize
-      @released = false
-    end
-
-    def released?
-      @released
-    end
-
-    def call(_owner_id)
-      @released = true
-    end
-  end
 
   class JavaHelpers
     CLASSPATH = File.expand_path('../../ext/*', __dir__)
@@ -187,9 +174,9 @@ class FillablePDF
       @waiter&.alive? == false
     end
 
-    def watch_owner(lifetime, lock)
+    def watch_owner(owner, lock)
       Thread.new do
-        sleep OWNER_POLL_INTERVAL until @io.closed? || exited? || lifetime.released?
+        sleep OWNER_POLL_INTERVAL until @io.closed? || exited? || !owner.weakref_alive?
         lock.synchronize { close unless @io.closed? && exited? }
       end
     end
@@ -312,9 +299,8 @@ class FillablePDF
     end
 
     def release_with(owner)
-      lifetime = HelperLifetime.new
-      ObjectSpace.define_finalizer(owner, lifetime)
-      @runtime.watch_owner(lifetime, @lock)
+      # Check owner liveness independently of Ruby's finalizer scheduling.
+      @runtime.watch_owner(WeakRef.new(owner), @lock)
     end
 
     def closed?
@@ -391,5 +377,5 @@ class FillablePDF
     end
   end
 
-  private_constant :HelperTimeout, :HelperLifetime, :JavaBridge, :JavaHelpers, :JavaRuntime
+  private_constant :HelperTimeout, :JavaBridge, :JavaHelpers, :JavaRuntime
 end
