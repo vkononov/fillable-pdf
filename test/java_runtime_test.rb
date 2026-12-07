@@ -5,8 +5,9 @@ require 'tmpdir'
 
 class JavaRuntimeTest < Minitest::Test
   READ_AND_RELEASE = <<~RUBY
+    source = 'test/files/filled-out.pdf'
     bridge = Thread.new do
-      pdf = FillablePDF.new('test/files/filled-out.pdf')
+      pdf = FillablePDF.new(source)
       puts pdf.field(:first_name)
       opened_bridge = pdf.instance_variable_get(:@bridge)
       pdf = nil
@@ -23,7 +24,9 @@ class JavaRuntimeTest < Minitest::Test
     raise 'Java helper did not exit successfully' unless waiter.value.success?
     raise 'Abandoned document left its socket open' unless bridge.instance_variable_get(:@io).closed?
 
-    puts 'Helper reaped'
+    reopened = FillablePDF.new(source)
+    raise 'The reclaimed slot could not serve a new document' unless reopened.field(:first_name) == 'Test'
+    reopened.close
   RUBY
 
   CLOSE_AFTER_FORK = <<~RUBY
@@ -88,10 +91,10 @@ class JavaRuntimeTest < Minitest::Test
   end
 
   def test_abandoned_document_reaps_its_java_helper
-    output, error, status = require_gem({}, READ_AND_RELEASE)
+    output, error, status = require_gem({'FILLABLE_PDF_MAX_HELPERS' => '1'}, READ_AND_RELEASE)
 
     assert_predicate status, :success?, error
-    assert_equal "Test\nHelper reaped\n", output
+    assert_equal "Test\n", output
   end
 
   def test_close_finishes_while_a_forked_child_is_still_running

@@ -279,12 +279,13 @@ public final class FillablePdfBridge {
                 return false;
             }
 
-            // iText's accessors can allocate the full decoded value. Allow room for PDF escapes
-            // before decoding, then apply the wire limit to the decoded value.
+            // Charge the raw representation against the budget before iText allocates
+            // the decoded value. PDF escapes can make even a short value expensive to read.
+            int maxBytes = 3 * ((remaining - 1) / 4);
             byte[] content = (byte[]) CONTENT.get(value);
             String text = (String) textField.get(value);
-            return (content == null || content.length <= 4L * remaining)
-                    && (text == null || text.length() < remaining);
+            return (content == null || content.length <= maxBytes)
+                    && (text == null || text.length() <= maxBytes);
         }
 
         private static Field findField(Class<?> type, String name) {
