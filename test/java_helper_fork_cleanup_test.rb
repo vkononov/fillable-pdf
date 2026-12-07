@@ -102,6 +102,10 @@ class JavaHelperForkCleanupTest < Minitest::Test
     assert_fork_cleanup(EXIT_WITH_INHERITED_SOCKET)
   end
 
+  def test_helper_exits_after_the_owner_bypasses_shutdown_handlers
+    assert_fork_cleanup("#{EXIT_WITH_INHERITED_SOCKET}\nexit! 0")
+  end
+
   private
 
   def assert_fork_cleanup(script)

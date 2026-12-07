@@ -22,21 +22,29 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 
 public final class FillablePdfBridge {
     private static final int AUTH_TIMEOUT_MILLIS = 15_000;
+    private static final int OWNER_POLL_MILLIS = 500;
     private final PdfDocument document;
     private final ByteArrayOutputStream pdfBytes = new ByteArrayOutputStream();
     private final PdfAcroForm form;
@@ -48,11 +56,13 @@ public final class FillablePdfBridge {
         fields = form.getAllFormFields();
     }
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws IOException, ReflectiveOperationException {
         BufferedReader launcher = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         int port = Integer.parseInt(launcher.readLine());
         byte[] helperToken = launcher.readLine().getBytes(StandardCharsets.US_ASCII);
         byte[] clientToken = launcher.readLine().getBytes(StandardCharsets.US_ASCII);
+        long ownerPid = Long.parseLong(launcher.readLine());
+        watchOwner(ownerPid);
         try (Socket socket = new Socket("127.0.0.1", port)) {
             socket.setTcpNoDelay(true);
             socket.setSoTimeout(AUTH_TIMEOUT_MILLIS);
@@ -64,6 +74,62 @@ public final class FillablePdfBridge {
                 socket.setSoTimeout(0);
                 serve(socket);
             }
+        }
+    }
+
+    private static void watchOwner(long pid) throws ReflectiveOperationException {
+        try {
+            // ProcessHandle is available at runtime on Java 9 and later.
+            Class<?> processHandle = Class.forName("java.lang.ProcessHandle");
+            Optional<?> owner = (Optional<?>) processHandle.getMethod("of", long.class).invoke(null, pid);
+            if (owner.isPresent()) {
+                CompletableFuture<?> exit = (CompletableFuture<?>) processHandle.getMethod("onExit").invoke(owner.get());
+                exit.thenRun(() -> Runtime.getRuntime().halt(0));
+            } else {
+                Runtime.getRuntime().halt(0);
+            }
+        } catch (ClassNotFoundException java8) {
+            if (File.separatorChar == '/') {
+                watchUnixOwner(pid);
+            }
+        }
+    }
+
+    private static void watchUnixOwner(long pid) {
+        Thread watcher = new Thread(() -> {
+            try {
+                while (unixOwnerAlive(pid)) {
+                    Thread.sleep(OWNER_POLL_MILLIS);
+                }
+                Runtime.getRuntime().halt(0);
+            } catch (IOException unavailable) {
+                // The document socket still reports EOF when all of its copies close.
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }, "fillable-pdf-owner");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
+    private static boolean unixOwnerAlive(long pid) throws IOException {
+        if (Files.isDirectory(Paths.get("/proc/self"))) {
+            Path stat = Paths.get("/proc", Long.toString(pid), "stat");
+            try {
+                String state = new String(Files.readAllBytes(stat), StandardCharsets.US_ASCII);
+                return state.charAt(state.lastIndexOf(')') + 2) != 'Z';
+            } catch (NoSuchFileException exited) {
+                return false;
+            }
+        }
+
+        Process status = new ProcessBuilder("/bin/ps", "-o", "stat=", "-p", Long.toString(pid)).start();
+        try (BufferedReader result = new BufferedReader(new InputStreamReader(status.getInputStream(),
+                StandardCharsets.US_ASCII))) {
+            String state = result.readLine();
+            return state != null && !state.trim().startsWith("Z");
+        } finally {
+            status.destroy();
         }
     }
 

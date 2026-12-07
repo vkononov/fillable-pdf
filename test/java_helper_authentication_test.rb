@@ -9,7 +9,7 @@ class JavaHelperAuthenticationTest < Minitest::Test
     client_token = 'b' * 64
     TCPServer.open('127.0.0.1', 0) do |server|
       Open3.popen3(*java_command) do |input, _, _, waiter|
-        input.puts(server.addr[1], helper_token, client_token)
+        input.puts(server.addr[1], helper_token, client_token, Process.pid)
         input.close
 
         assert_peer_rejected(server, helper_token)
