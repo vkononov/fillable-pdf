@@ -329,7 +329,7 @@ An instance of `FillablePDF` has the following methods at its disposal:
 
     **NOTE:** Saving the file automatically closes the input file, so you would need to reinitialize the `FillablePDF` class before making any more changes or saving another copy.
 
-    Field names and counts remain available after saving or closing if the Java helper could read them. Field values and types remain available if all values are readable, none are stored as PDF streams, and the encoded snapshot is at most 1 MiB. Queries for unavailable field data raise `FillablePDF::FileOperationError`. Read field values while the document is open when the snapshot is unavailable.
+    Field names and counts remain available after saving or closing if the Java helper could read them. The helper caches field values and types when it can read them within the snapshot budget. The encoded snapshot is limited to 1 MiB, and the helper skips stream-backed values and checks the size of each raw value before decoding it. Queries for unavailable field data raise `FillablePDF::FileOperationError`. Read field values while the document is open when the snapshot is unavailable.
 
 * `save_as!(file_path, flatten: false)`
     *Saves the filled out PDF document in a given path and flattens it if requested. Raises an error if the path matches the current file (use save() instead).*

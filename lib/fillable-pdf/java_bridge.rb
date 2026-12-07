@@ -51,11 +51,30 @@ class FillablePDF
         end
       end
 
-      def start(reader, &register)
-        Thread.handle_interrupt(Exception => :never) do
+      def start(reader)
+        # Record the PID before Thread#kill can interrupt startup. The detach thread must
+        # start outside this mask so Ruby can stop waiting for it during process exit.
+        pid = nil
+        Thread.handle_interrupt(Object => :never) do
           pid = Process.spawn(*command, in: reader, out: File::NULL, err: File::NULL)
-          Process.detach(pid).tap(&register)
         end
+        waiter = Process.detach(pid)
+        yield waiter
+        registered = true
+        waiter
+      ensure
+        reap_unregistered(pid) if pid && !registered
+      end
+
+      def reap_unregistered(pid)
+        Thread.handle_interrupt(Object => :never) do
+          next if Process.waitpid(pid, Process::WNOHANG)
+
+          Process.kill('KILL', pid)
+          Process.waitpid(pid)
+        end
+      rescue Errno::ESRCH, Errno::ECHILD
+        nil
       end
 
       def try_spawn(reader, limit)

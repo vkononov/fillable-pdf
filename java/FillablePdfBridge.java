@@ -7,8 +7,10 @@ import com.itextpdf.kernel.pdf.PdfDocument;
 import com.itextpdf.kernel.pdf.PdfName;
 import com.itextpdf.kernel.pdf.PdfNumber;
 import com.itextpdf.kernel.pdf.PdfObject;
+import com.itextpdf.kernel.pdf.PdfPrimitiveObject;
 import com.itextpdf.kernel.pdf.PdfReader;
 import com.itextpdf.kernel.pdf.PdfStream;
+import com.itextpdf.kernel.pdf.PdfString;
 import com.itextpdf.kernel.pdf.PdfWriter;
 import com.itextpdf.kernel.pdf.annot.PdfWidgetAnnotation;
 import com.itextpdf.kernel.pdf.xobject.PdfFormXObject;
@@ -27,6 +29,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.lang.reflect.Field;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -189,7 +192,7 @@ public final class FillablePdfBridge {
         }
     }
 
-    private String[] execute(String command, String[] request) throws CommandError {
+    private String[] execute(String command, String[] request) throws CommandError, IllegalAccessException {
         switch (command) {
             case "count":
                 return new String[] {Integer.toString(fields.size())};
@@ -232,16 +235,19 @@ public final class FillablePdfBridge {
         return new String[0];
     }
 
-    private String[] snapshot(int byteLimit) {
+    private String[] snapshot(int byteLimit) throws IllegalAccessException {
         List<String> snapshot = new ArrayList<>();
         int remaining = byteLimit - 4; // Status and up to two newline bytes.
         for (Map.Entry<String, PdfFormField> entry : fields.entrySet()) {
             PdfFormField field = entry.getValue();
             PdfObject value = field.getValue();
-            if (byteLimit != Integer.MAX_VALUE && value instanceof PdfStream) {
+            PdfName formType = field.getFormType();
+            if (byteLimit != Integer.MAX_VALUE
+                    && (!SnapshotValue.canDecode(value, remaining) || !SnapshotValue.canDecode(formType, remaining))) {
                 return new String[] {null};
             }
-            String[] values = {entry.getKey(), PdfFormField.getStringValue(value), type(field)};
+            String[] values = {entry.getKey(), PdfFormField.getStringValue(value),
+                    formType == null ? null : formType.toString()};
             if (byteLimit != Integer.MAX_VALUE) {
                 for (String part : values) {
                     remaining -= wireSize(part, remaining);
@@ -253,6 +259,43 @@ public final class FillablePdfBridge {
             Collections.addAll(snapshot, values);
         }
         return snapshot.toArray(new String[0]);
+    }
+
+    private static final class SnapshotValue {
+        private static final Field CONTENT = findField(PdfPrimitiveObject.class, "content");
+        private static final Field STRING_VALUE = findField(PdfString.class, "value");
+        private static final Field NAME_VALUE = findField(PdfName.class, "value");
+
+        private static boolean canDecode(PdfObject value, int remaining) throws IllegalAccessException {
+            if (value instanceof PdfStream) {
+                return false;
+            }
+            if (!(value instanceof PdfString) && !(value instanceof PdfName)) {
+                return true;
+            }
+
+            Field textField = value instanceof PdfString ? STRING_VALUE : NAME_VALUE;
+            if (CONTENT == null || textField == null) {
+                return false;
+            }
+
+            // iText's accessors can allocate the full decoded value. Allow room for PDF escapes
+            // before decoding, then apply the wire limit to the decoded value.
+            byte[] content = (byte[]) CONTENT.get(value);
+            String text = (String) textField.get(value);
+            return (content == null || content.length <= 4L * remaining)
+                    && (text == null || text.length() < remaining);
+        }
+
+        private static Field findField(Class<?> type, String name) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException | RuntimeException unavailable) {
+                return null;
+            }
+        }
     }
 
     private static int wireSize(String value, int remaining) {
