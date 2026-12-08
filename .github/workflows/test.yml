@@ -28,6 +28,8 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: ${{ matrix.java }}
+      # Compare the bundled classes with a fresh JDK 8 build to catch a stale JAR.
+      # Select one matrix job because the comparison is independent of Ruby.
       - name: Verify bundled Java helper
         if: matrix.ruby == '4.0' && matrix.java == '8'
         run: bin/build-java --check
