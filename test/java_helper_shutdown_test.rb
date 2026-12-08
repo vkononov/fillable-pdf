@@ -3,6 +3,32 @@ require 'open3'
 require 'rbconfig'
 
 class JavaHelperShutdownTest < Minitest::Test
+  EXIT_BEFORE_OWNER_REAP = <<~RUBY
+    require 'fillable-pdf'
+
+    IO.pipe do |reader, writer|
+      owner = fork do
+        reader.close
+        pdf = FillablePDF.new('test/files/filled-out.pdf')
+        socket = pdf.instance_variable_get(:@bridge).instance_variable_get(:@io)
+        fork do
+          abort 'Helper outlived the owning process' unless IO.select([socket], nil, nil, 5) && socket.eof?
+
+          writer.puts 'Helper exited'
+        end
+        exit! 0
+      end
+      writer.close
+
+      # Wait for socket EOF before reaping the owner.
+      result = reader.gets
+      abort 'Owner failed' unless Process.wait2(owner).last.success?
+      abort 'Child did not observe helper shutdown' unless result
+
+      print result
+    end
+  RUBY
+
   SAVE_AT_EXIT = <<~RUBY
     require 'tmpdir'
 
@@ -58,6 +84,15 @@ class JavaHelperShutdownTest < Minitest::Test
 
     assert_predicate status, :success?, error
     assert_equal "Saved at exit\n", output, error
+  end
+
+  def test_helper_exits_before_a_supervisor_reaps_the_owner
+    skip 'Process forking is unavailable' unless Process.respond_to?(:fork)
+
+    output, error, status = run_ruby(EXIT_BEFORE_OWNER_REAP)
+
+    assert_predicate status, :success?, error
+    assert_equal "Helper exited\n", output, error
   end
 
   def test_cancelling_close_releases_the_helper_slot
