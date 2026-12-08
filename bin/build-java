@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Rebuild the bundled PDF helper JAR from its Java source with JDK 8.
+# In CI, --check compares the compiled classes with the bundled JAR.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
