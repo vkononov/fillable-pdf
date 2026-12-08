@@ -8,27 +8,35 @@
 [![Lint](https://img.shields.io/github/actions/workflow/status/vkononov/fillable-pdf/lint.yml?branch=main&label=Lint&logo=github)](https://github.com/vkononov/fillable-pdf/actions/workflows/lint.yml)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/license/MIT)
 
-FillablePDF is an extremely simple and lightweight utility that bridges iText and Ruby in order to fill out fillable PDF forms or extract field values from previously filled out PDF forms.
+FillablePDF is a Ruby gem for reading, filling, and flattening existing PDF forms. Ruby provides the public API and starts a Java helper for each open document. The helper uses the bundled iText JARs for PDF operations.
 
-Supports **Ruby 2.4 → latest** and **JDK 8 → latest**, with the full Ruby/Java matrix tested daily in CI.
+- [Architecture](#architecture)
+- [Known issues](#known-issues)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Error handling](#error-handling)
+- [Troubleshooting](#troubleshooting-issues)
+- [Deployment](#deployment)
+- [Example](#example)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    App[Ruby application] --> Gem[FillablePDF]
+    Gem <-->|Commands, results, and PDF bytes| Java[Java helper]
+    Java --> Engine[iText]
+    Gem -->|Atomic replacement| Destination[Destination PDF]
+```
+
+Ruby and the helper exchange commands and PDF data over a mutually authenticated connection on `127.0.0.1`. The environment must allow local TCP connections on ephemeral ports. Ruby checks that connection when the gem loads. After opening a document, each helper request has a 60-second deadline, including the transfer of saved PDF bytes. A timeout during a read, edit, or save closes the document and raises `FillablePDF::FileOperationError`. The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).
 
 ## Known Issues
 
-1. Phusion Passenger's [smart spawning](https://www.phusionpassenger.com/library/indepth/ruby/spawn_methods/#the-smart-spawning-method) is not supported. Please see [Deployment with Phusion Passenger + Nginx](#deployment-with-phusion-passenger--nginx) for more information.
-
-2. Puma workers (process forking) is not supported due to an [issue](https://github.com/arton/rjb/issues/88) with the [rjb](https://github.com/arton/rjb) gem dependency.
-
-3. If the gem hangs in `development`, removing the following gems may fix the issue:
-
-    ```ruby
-    gem 'spring'
-    gem 'spring-watcher-listen'
-    ```
-
-4. Read-only, write-protected or encrypted PDF files are currently not supported.
-
-5. Adobe generated field arrays (i.e. fields with names such as `array.0` or `array.1.0`) are not supported.
-
+1. Read-only, write-protected or encrypted PDF files are currently not supported.
+2. Adobe generated field arrays (i.e. fields with names such as `array.0` or `array.1.0`) are not supported.
 
 ## Troubleshooting Issues
 
@@ -58,13 +66,13 @@ If your checkboxes are showing incorrectly, it's likely because iText is overwri
 
 ## Installation
 
-**Prerequisites:** Java SE Development Kit (JDK)
+Install a Java 8 or later runtime wherever the application runs. The gem bundles the Java helper and iText and has zero runtime gem dependencies.
 
-- Ensure that your `JAVA_HOME` variable is set before installing this gem (see examples below).
-
-  * macOS: `/Library/Java/JavaVirtualMachines/jdk-<version>.jdk/Contents/Home`
-  * Linux: `/usr/lib/jvm/java-<version>-openjdk` or `/usr/lib/jvm/temurin-<version>`
-  * Windows: `C:\Program Files\Java\jdk-<version>`
+| Variable | Where to set it | Purpose |
+| --- | --- | --- |
+| `JAVA_HOME` | Application environment or local shell | Points to the Java installation directory. FillablePDF runs Java from its `bin` directory when set. The helper build also uses this directory. |
+| `PATH` | Application environment or local shell | Supplies `java` when `JAVA_HOME` is unset or empty. The helper build also looks here for `javac` and `jar`. |
+| `FILLABLE_PDF_MAX_HELPERS` | Application environment before loading the gem | Limits concurrent helpers to four per Ruby process by default. Set a positive integer to fit each worker's memory budget or set `unlimited` to remove the limit. |
 
 Add this line to your application's Gemfile:
 
@@ -84,7 +92,9 @@ Or install it yourself as:
 gem install fillable-pdf
 ```
 
-If you are using this gem in a script, you need to require it manually:
+FillablePDF checks Java as soon as the gem is required. With the Gemfile entry above, Rails loads the gem and reports any Java setup error during boot. If you use `require: false`, add an explicit require during boot to keep that check.
+
+In a standalone script, load the gem explicitly.
 
 ```ruby
 require 'fillable-pdf'
@@ -98,7 +108,7 @@ First of all, you should open a fillable PDF file:
 pdf = FillablePDF.new 'input.pdf'
 ```
 
-> **Always remember to close your document once you're finished working with it in order to avoid memory leaks:**
+> **Always remember to close your document once you're finished working with it in order to release its Java process:**
 
 ```ruby
 pdf.close
@@ -319,6 +329,8 @@ An instance of `FillablePDF` has the following methods at its disposal:
 
     **NOTE:** Saving the file automatically closes the input file, so you would need to reinitialize the `FillablePDF` class before making any more changes or saving another copy.
 
+    Field names, counts, and types remain available after saving or closing if the helper could read them. Read field values before saving or closing, including when flattening. A value query on a closed document with fields raises `FillablePDF::FileOperationError`.
+
 * `save_as!(file_path, flatten: false)`
     *Saves the filled out PDF document in a given path and flattens it if requested. Raises an error if the path matches the current file (use save() instead).*
 
@@ -364,15 +376,19 @@ rescue FillablePDF::FileOperationError => e
   puts "File error: #{e.message}"
 rescue FillablePDF::Error => e
   puts "General error: #{e.message}"
+ensure
+  pdf&.close
 end
 ```
 
 ### Error Classes
 
 - **`FillablePDF::Error`** - Base class for all gem errors
+- **`FillablePDF::JavaRuntimeError`** - Raised when the gem loads and the Java helper cannot start
 - **`FillablePDF::FieldNotFoundError`** - Raised when a field doesn't exist in the PDF
 - **`FillablePDF::InvalidArgumentError`** - Raised when invalid arguments are provided
 - **`FillablePDF::FileOperationError`** - Raised when file operations fail (file not found, cannot save, etc.)
+- **`FillablePDF::HelperLimitError`** - A `FileOperationError` raised when the configured helper limit stays full for two seconds while opening a document. Closing or saving an open document frees a slot.
 
 ### Common Error Scenarios
 
@@ -391,64 +407,18 @@ pdf.close
 pdf.set_field(:name, 'test') # raises FileOperationError
 ```
 
-## Deployment with Heroku
+## Deployment
 
-When deploying to Heroku, be sure to install the following build packs (in this order):
+Make Java available to the application in each environment where FillablePDF loads, including during Rails boot. Puma and Passenger can preload the gem before forking workers. Open each PDF in the worker that uses it.
+
+### Heroku
+
+Add the JVM buildpack before the Ruby buildpack to provide the Java runtime.
 
 ```bash
 heroku buildpacks:add heroku/jvm
 heroku buildpacks:add heroku/ruby
 ```
-
-## Deployment with Phusion Passenger + Nginx
-
-The way the gem is currently built makes it [fundamentally incompatible](https://github.com/phusion/passenger/issues/223#issuecomment-44504029) with Phusion Passenger's [smart spawning](https://www.phusionpassenger.com/library/indepth/ruby/spawn_methods/#the-smart-spawning-method). You must turn off smart spawning, or else your application will freeze as soon Ruby tries to access the Java bridge.
-
-Below is an example of a simple Nginx virtual host configuration (note the use of `passenger_spawn_method`):
-
-```nginx
-server {
-    server_name my-rails-app.com;
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
-    passenger_enabled on;
-    passenger_spawn_method direct;
-    root /home/system/my-rails-app/public;
-}
-```
-
-If you absolutely must have smart spawning, I recommend using `fillable-pdf` as a service that runs independently of your Rails application.
-
-## Deployment with Puma + Nginx
-
-In order to use Puma in production, you need to configure a reverse proxy in your Nginx virtual host. Here is simple naive example:
-
-```nginx
-server {
-    server_name my-rails-app.com;
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
-    location / {
-        proxy_pass http://127.0.0.1:8888;
-        proxy_redirect off;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $http_host;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Real-IP $remote_addr;
-    }
-}
-```
-
-Then you'll have to start Puma in production daemon mode as follows:
-
-```bash
-RAILS_ENV=production bin/rails server -p 8888 --daemon
-```
-
-Naturally, there are many downsides (in terms of efficiency, scalability, security, etc) to running your application in production in this manner, so please use the above as an example only.
-
 
 ## Example
 
@@ -551,12 +521,25 @@ Removed field 'marketing'
 
 ## Contributing
 
-1. Fork it
-2. Create your feature branch (`git checkout -b my-new-feature`)
-3. Commit your changes (`git commit -am 'Add some feature'`)
-4. Push to the branch (`git push origin my-new-feature`)
-5. Create new Pull Request
+Install the development tools and run the form tests.
 
+```bash
+bundle install
+bundle exec rake test
+```
+
+The [Test workflow](.github/workflows/test.yml) exercises the bundled helper and PDF operations across supported Ruby and Java versions. The [Lint workflow](.github/workflows/lint.yml) runs RuboCop.
+
+```bash
+bin/lint --no-fix
+```
+
+The helper source is in [java/FillablePdfBridge.java](java/FillablePdfBridge.java). When it changes, use a Java 8 JDK to rebuild the JAR and run the tests against it. CI compares the bundled classes against a fresh Java 8 build.
+
+```bash
+bin/build-java
+bundle exec rake test
+```
 
 ## License
 
