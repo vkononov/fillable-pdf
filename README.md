@@ -329,7 +329,7 @@ An instance of `FillablePDF` has the following methods at its disposal:
 
     **NOTE:** Saving the file automatically closes the input file, so you would need to reinitialize the `FillablePDF` class before making any more changes or saving another copy.
 
-    Field names, counts, and types remain available after saving or closing if the helper could read them. Read field values before saving or closing, including when flattening. A value query on a closed document with fields raises `FillablePDF::FileOperationError`.
+    Field names, counts, and types remain available after saving or closing if the helper could read them. Field values also remain available when their raw and decoded representations fit the 1 MiB encoded snapshot budget. Read stream-backed, oversized, or otherwise unavailable values while the document is open. An unavailable value query on a closed document raises `FillablePDF::FileOperationError`.
 
 * `save_as!(file_path, flatten: false)`
     *Saves the filled out PDF document in a given path and flattens it if requested. Raises an error if the path matches the current file (use save() instead).*
