@@ -6,11 +6,7 @@ import com.itextpdf.kernel.pdf.PdfDictionary;
 import com.itextpdf.kernel.pdf.PdfDocument;
 import com.itextpdf.kernel.pdf.PdfName;
 import com.itextpdf.kernel.pdf.PdfNumber;
-import com.itextpdf.kernel.pdf.PdfObject;
-import com.itextpdf.kernel.pdf.PdfPrimitiveObject;
 import com.itextpdf.kernel.pdf.PdfReader;
-import com.itextpdf.kernel.pdf.PdfStream;
-import com.itextpdf.kernel.pdf.PdfString;
 import com.itextpdf.kernel.pdf.PdfWriter;
 import com.itextpdf.kernel.pdf.annot.PdfWidgetAnnotation;
 import com.itextpdf.kernel.pdf.xobject.PdfFormXObject;
@@ -29,7 +25,6 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
-import java.lang.reflect.Field;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -39,7 +34,6 @@ import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -82,10 +76,6 @@ public final class FillablePdfBridge {
     }
 
     private static void watchOwner(long pid) throws ReflectiveOperationException {
-        if (File.separatorChar == '/') {
-            // A zombie can keep ProcessHandle.onExit pending until its parent reaps it.
-            watchUnixOwner(pid);
-        }
         try {
             Class<?> processHandle = Class.forName("java.lang.ProcessHandle");
             Optional<?> owner = (Optional<?>) processHandle.getMethod("of", long.class).invoke(null, pid);
@@ -96,7 +86,9 @@ public final class FillablePdfBridge {
                 Runtime.getRuntime().halt(0);
             }
         } catch (ClassNotFoundException java8) {
-            // Java 8 uses Unix process polling where available.
+            if (File.separatorChar == '/') {
+                watchUnixOwner(pid);
+            }
         }
     }
 
@@ -195,12 +187,14 @@ public final class FillablePdfBridge {
         }
     }
 
-    private String[] execute(String command, String[] request) throws CommandError, IllegalAccessException {
+    private String[] execute(String command, String[] request) throws CommandError {
         switch (command) {
             case "count":
                 return new String[] {Integer.toString(fields.size())};
             case "fields":
-                return snapshot(request.length == 1 ? Integer.MAX_VALUE : Integer.parseInt(request[1]));
+                return fieldPairs(true);
+            case "metadata":
+                return fieldPairs(false);
             case "names":
                 return fields.keySet().toArray(new String[0]);
             case "value":
@@ -238,79 +232,14 @@ public final class FillablePdfBridge {
         return new String[0];
     }
 
-    private String[] snapshot(int byteLimit) throws IllegalAccessException {
-        List<String> snapshot = new ArrayList<>();
-        int remaining = byteLimit - 4; // Status and up to two newline bytes.
+    private String[] fieldPairs(boolean includeValues) {
+        List<String> pairs = new ArrayList<>();
         for (Map.Entry<String, PdfFormField> entry : fields.entrySet()) {
             PdfFormField field = entry.getValue();
-            PdfObject value = field.getValue();
-            PdfName formType = field.getFormType();
-            if (byteLimit != Integer.MAX_VALUE
-                    && (!SnapshotValue.canDecode(value, remaining) || !SnapshotValue.canDecode(formType, remaining))) {
-                return new String[] {null};
-            }
-            String[] values = {entry.getKey(), PdfFormField.getStringValue(value),
-                    formType == null ? null : formType.toString()};
-            if (byteLimit != Integer.MAX_VALUE) {
-                for (String part : values) {
-                    remaining -= wireSize(part, remaining);
-                    if (remaining < 0) {
-                        return new String[] {null};
-                    }
-                }
-            }
-            Collections.addAll(snapshot, values);
+            pairs.add(entry.getKey());
+            pairs.add(includeValues ? field.getValueAsString() : type(field));
         }
-        return snapshot.toArray(new String[0]);
-    }
-
-    private static final class SnapshotValue {
-        private static final Field CONTENT = findField(PdfPrimitiveObject.class, "content");
-        private static final Field STRING_VALUE = findField(PdfString.class, "value");
-        private static final Field NAME_VALUE = findField(PdfName.class, "value");
-
-        private static boolean canDecode(PdfObject value, int remaining) throws IllegalAccessException {
-            if (value instanceof PdfStream) {
-                return false;
-            }
-            if (!(value instanceof PdfString) && !(value instanceof PdfName)) {
-                return true;
-            }
-
-            Field textField = value instanceof PdfString ? STRING_VALUE : NAME_VALUE;
-            if (CONTENT == null || textField == null) {
-                return false;
-            }
-
-            // Charge the raw representation against the budget before iText allocates
-            // the decoded value. PDF escapes can make even a short value expensive to read.
-            int maxBytes = 3 * ((remaining - 1) / 4);
-            byte[] content = (byte[]) CONTENT.get(value);
-            String text = (String) textField.get(value);
-            return (content == null || content.length <= maxBytes)
-                    && (text == null || text.length() <= maxBytes);
-        }
-
-        private static Field findField(Class<?> type, String name) {
-            try {
-                Field field = type.getDeclaredField(name);
-                field.setAccessible(true);
-                return field;
-            } catch (NoSuchFieldException | RuntimeException unavailable) {
-                return null;
-            }
-        }
-    }
-
-    private static int wireSize(String value, int remaining) {
-        if (value == null) {
-            return 2;
-        }
-        if (value.length() >= remaining) {
-            return remaining + 1;
-        }
-        int bytes = value.getBytes(StandardCharsets.UTF_8).length;
-        return 1 + 4 * ((bytes + 2) / 3);
+        return pairs.toArray(new String[0]);
     }
 
     private static String type(PdfFormField field) {

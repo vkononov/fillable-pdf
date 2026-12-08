@@ -5,14 +5,14 @@ require 'tmpdir'
 class PdfLargeFieldSaveTest < Minitest::Test
   SOURCE_PDF = 'test/files/unreadable-field-value.pdf'.freeze
 
-  def test_save_preserves_a_field_whose_raw_pdf_value_exceeds_the_snapshot_budget
+  def test_save_preserves_a_large_escaped_field_value
     value = 'a' * 600_000
     Dir.mktmpdir do |directory|
       source = File.join(directory, 'source.pdf')
       destination = File.join(directory, 'saved.pdf')
       File.binwrite(source, pdf_with_large_value('\141' * value.length))
 
-      save_with_names_only(source, destination)
+      save_and_check_metadata(source, destination)
 
       assert_saved_values(destination, value)
     end
@@ -38,7 +38,7 @@ class PdfLargeFieldSaveTest < Minitest::Test
       "startxref\n#{body.bytesize}\n%%EOF\n"
   end
 
-  def save_with_names_only(source, destination)
+  def save_and_check_metadata(source, destination)
     pdf = FillablePDF.new(source)
     pdf.set_field(:last_name, 'Edited', generate_appearance: false).save_as(destination)
 

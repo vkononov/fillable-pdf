@@ -53,7 +53,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def field(key)
     bridge = @bridge
-    return closed_field(key).first.dup unless bridge
+    raise FileOperationError, 'Closed PDF field values are unavailable' unless bridge
 
     bridge.request('value', key.to_s).first
   end
@@ -67,7 +67,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def field_type(key)
     bridge = @bridge
-    return closed_field(key).last.dup unless bridge
+    return closed_field_type(key).dup unless bridge
 
     bridge.request('type', key.to_s).first
   end
@@ -79,9 +79,9 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def fields
     bridge = @bridge
-    return closed_fields.transform_values { |entry| entry.first.dup } unless bridge
+    return closed_field_values unless bridge
 
-    unpack_fields(bridge.request('fields')).transform_values(&:first)
+    unpack_field_pairs(bridge.request('fields'))
   end
 
   ##
@@ -200,7 +200,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     bridge = @bridge
     return bridge.request('names').map(&:to_sym) if bridge
 
-    @closed_fields&.keys || @closed_names&.dup || raise(FileOperationError, 'Closed PDF field names are unavailable')
+    closed_field_types.keys
   end
 
   ##
@@ -276,7 +276,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   # @return [Boolean] true if document is closed
   #
   def close
-    @bridge&.close { |bridge| snapshot_before_close(bridge) }
+    @bridge&.close { |bridge| cache_fields_before_close(bridge) }
     true
   ensure
     @bridge = nil
@@ -363,45 +363,36 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     @helper_owner = nil
   end
 
-  def snapshot_before_close(bridge)
+  def cache_fields_before_close(bridge)
     cache_closed_fields(bridge) unless bridge.closed?
   rescue FileOperationError
     raise unless bridge.closed?
   end
 
   def cache_closed_fields(bridge)
-    entries = closed_field_entries(bridge)
-    if entries
-      @closed_fields = unpack_fields(entries)
-    else
-      @closed_names = bridge.request('names').map(&:to_sym)
-      @closed_fields = nil
+    @closed_field_types = unpack_field_pairs(bridge.request('metadata'))
+  end
+
+  def unpack_field_pairs(entries)
+    entries.each_slice(2).with_object({}) do |(name, value), fields|
+      fields[name.to_sym] = value
     end
   end
 
-  def closed_field_entries(bridge)
-    entries = bridge.snapshot
-    entries unless entries == [nil]
-  rescue FileOperationError
-    raise if bridge.closed?
-
-    nil
+  def closed_field_types
+    @closed_field_types || raise(FileOperationError, 'Closed PDF field metadata is unavailable')
   end
 
-  def unpack_fields(entries)
-    entries.each_slice(3).with_object({}) do |(name, value, type), fields|
-      fields[name.to_sym] = [value, type]
-    end
-  end
-
-  def closed_fields
-    @closed_fields || raise(FileOperationError, 'Closed PDF field values and types are unavailable')
-  end
-
-  def closed_field(key)
-    closed_fields.fetch(key.to_s.to_sym) do
+  def closed_field_type(key)
+    closed_field_types.fetch(key.to_s.to_sym) do
       raise FieldNotFoundError, "Unknown key name `#{key}'"
     end
+  end
+
+  def closed_field_values
+    return {} if closed_field_types.empty?
+
+    raise FileOperationError, 'Closed PDF field values are unavailable'
   end
 
   def validate_input(key, value)

@@ -48,12 +48,11 @@ class PdfAtomicSaveTest < PdfTestBase
     end
   end
 
-  def test_concurrent_edit_cannot_change_the_saved_pdf_after_its_snapshot
+  def test_concurrent_edit_cannot_change_the_saved_pdf_after_its_metadata
     assert_kind_of FillablePDF::FileOperationError, save_with_concurrent_edit
     reopened = FillablePDF.new(@tmp)
 
     assert_equal 'Test', reopened.field(:first_name)
-    assert_equal reopened.field(:first_name), @pdf.field(:first_name)
   ensure
     reopened&.close
   end
@@ -61,9 +60,9 @@ class PdfAtomicSaveTest < PdfTestBase
   private
 
   def save_with_concurrent_edit
-    snapshot_ready, resume_save = pause_after_snapshot
+    metadata_ready, resume_save = pause_after_metadata
     saver = Thread.new { @pdf.save_as(@tmp) }
-    Timeout.timeout(5) { snapshot_ready.pop }
+    Timeout.timeout(5) { metadata_ready.pop }
     editor = Thread.new { attempt_edit }
     Timeout.timeout(5) { Thread.pass until editor.stop? }
     resume_save << true
@@ -75,17 +74,17 @@ class PdfAtomicSaveTest < PdfTestBase
     editor&.join
   end
 
-  def pause_after_snapshot
-    snapshot_ready = Queue.new
+  def pause_after_metadata
+    metadata_ready = Queue.new
     resume_save = Queue.new
     @pdf.singleton_class.prepend(Module.new do
       define_method(:cache_closed_fields) do |*args|
         super(*args)
-        snapshot_ready << true
+        metadata_ready << true
         resume_save.pop
       end
     end)
-    [snapshot_ready, resume_save]
+    [metadata_ready, resume_save]
   end
 
   def attempt_edit
