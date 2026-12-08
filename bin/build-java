@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# FillablePDF ships a prebuilt helper JAR so gem users only need a Java runtime.
+# Rebuild the JAR with JDK 8 after editing the helper source. Java 8 is the
+# oldest supported runtime, so its compiler catches uses of newer Java APIs.
+# In CI, --check compares a fresh JDK 8 build with the bundled classes to catch a stale JAR.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+java_bin=${JAVA_HOME:+$JAVA_HOME/bin/}
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+
+mkdir "$build_dir/classes"
+"${java_bin}javac" -source 8 -target 8 -cp 'ext/*' -d "$build_dir/classes" java/FillablePdfBridge.java
+
+if [[ ${1:-} == --check ]]; then
+  unzip -q ext/fillable-pdf-bridge.jar '*.class' -d "$build_dir/bundled"
+  diff -r "$build_dir/bundled" "$build_dir/classes"
+  exit
+fi
+
+"${java_bin}jar" cf "$build_dir/fillable-pdf-bridge.jar" -C "$build_dir/classes" .
+mv "$build_dir/fillable-pdf-bridge.jar" ext/
