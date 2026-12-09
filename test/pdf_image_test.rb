@@ -1,23 +1,6 @@
 require_relative 'support/pdf_test_base'
 
 class PdfImageTest < PdfTestBase
-  def test_that_an_image_can_be_placed_in_signature_field
-    assert @pdf.set_image(:signature, 'test/files/signature.png')
-  end
-
-  def test_that_a_base64_can_be_placed_in_photo_field
-    assert @pdf.set_image_base64(:photo, @base64)
-  end
-
-  def test_set_image_base64_with_tempfile
-    Tempfile.create(['image', '.png']) do |_temp|
-      image_data = [File.binread('test/files/signature.png')].pack('m0')
-      @pdf.set_image_base64(:signature, image_data)
-
-      assert @pdf.set_image_base64(:signature, image_data)
-    end
-  end
-
   def test_set_image_with_invalid_path
     err = assert_raises FillablePDF::FileOperationError do
       @pdf.set_image(:signature, 'nonexistent.png')
@@ -60,29 +43,15 @@ class PdfImageTest < PdfTestBase
     assert_match 'Invalid base64', err.message
   end
 
-  def test_set_multiple_images
-    assert @pdf.set_image(:signature, 'test/files/signature.png')
-    assert @pdf.set_image_base64(:photo, @base64)
-  end
+  def test_save_uses_the_replacement_image
+    pdf = FillablePDF.new('test/files/image-field-edge-cases.pdf')
+    pdf.set_image(:photo, 'test/files/signature.png')
+    pdf.set_image_base64('photo', @base64)
+    pdf.save_as(@tmp)
 
-  def test_set_image_overwrites_previous_image
-    @pdf.set_image(:signature, 'test/files/signature.png')
-
-    assert @pdf.set_image(:signature, 'test/files/signature.png')
-  end
-
-  def test_set_image_base64_overwrites_previous_value
-    @pdf.set_image_base64(:photo, @base64)
-
-    assert @pdf.set_image_base64(:photo, @base64)
-  end
-
-  def test_set_image_with_string_key
-    assert @pdf.set_image('signature', 'test/files/signature.png')
-  end
-
-  def test_set_image_base64_with_string_key
-    assert @pdf.set_image_base64('photo', @base64)
+    assert_saved_photo(width: 1, height: 1)
+  ensure
+    pdf&.close
   end
 
   def test_set_image_raises_when_field_has_no_rectangle
@@ -98,15 +67,36 @@ class PdfImageTest < PdfTestBase
 
   def test_set_image_works_when_field_has_no_widget_annotation
     pdf = FillablePDF.new('test/files/image-field-edge-cases.pdf')
-    pdf.set_image(:photo, 'test/files/signature.png')
+    pdf.set_image('photo', 'test/files/signature.png')
     pdf.save_as(@tmp)
 
-    assert_operator File.size(@tmp), :positive?
+    assert_saved_photo(width: 262, height: 37)
   ensure
     pdf&.close
   end
 
   private
+
+  def assert_saved_photo(width:, height:)
+    pdf = File.binread(@tmp)
+    appearance = pdf[%r{^<<[^\r\n]*/AP<</N (\d+) 0 R[^\r\n]*/T\(photo\)}, 1]
+
+    assert appearance, 'Missing appearance for photo'
+
+    image = dictionary(pdf, appearance)[%r{/XObject<</\w+ (\d+) 0 R}, 1]
+
+    assert image, 'Missing image resource for photo'
+
+    image_dictionary = dictionary(pdf, image)
+
+    assert_match %r{/Subtype/Image\b}, image_dictionary
+    assert_equal([width, height], %w[Width Height].map { |key| image_dictionary[%r{/#{key} (\d+)\b}, 1].to_i })
+  end
+
+  def dictionary(pdf, object_number)
+    # The PDF writer emits these dictionaries as plain indirect objects.
+    pdf[/^#{object_number} 0 obj\r?\n(<<[^\r\n]*)/, 1] || ''
+  end
 
   def pausable_image_path
     path_requested = Queue.new
