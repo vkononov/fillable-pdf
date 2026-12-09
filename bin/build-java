@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# FillablePDF ships a prebuilt helper JAR so gem users only need a Java runtime.
+# Rebuild the JAR with JDK 8 after editing the helper source. Java 8 is the
+# oldest supported runtime, so its compiler catches uses of newer Java APIs.
+# In CI, --check compares a fresh JDK 8 build with the bundled classes to catch a stale JAR.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
