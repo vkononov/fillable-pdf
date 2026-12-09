@@ -14,6 +14,7 @@ class JavaHelperFailureTest < Minitest::Test
 
     Process.singleton_class.prepend(WaitForLauncherExit)
     require 'fillable-pdf'
+    FillablePDF.new('test/files/filled-out.pdf')
   RUBY
 
   SAVE_WITH_PAUSED_HELPER = <<~RUBY
@@ -44,11 +45,12 @@ class JavaHelperFailureTest < Minitest::Test
     end
   RUBY
 
-  def test_requiring_gem_fails_when_loopback_is_unavailable
+  def test_opening_a_pdf_fails_when_loopback_is_unavailable
     script = <<~RUBY
       require 'socket'
       TCPServer.define_singleton_method(:open) { |*| raise Errno::EACCES, 'loopback bind denied' }
       require 'fillable-pdf'
+      FillablePDF.new('test/files/filled-out.pdf')
     RUBY
     _, error, status = run_ruby({}, script)
 
@@ -57,13 +59,13 @@ class JavaHelperFailureTest < Minitest::Test
     assert_match(/loopback bind denied/, error)
   end
 
-  def test_requiring_gem_times_out_when_java_never_connects
+  def test_opening_a_pdf_times_out_when_java_never_connects
     with_java_launcher('exec sleep 5') do |java_home|
       assert_startup_times_out(java_home)
     end
   end
 
-  def test_requiring_gem_reports_when_java_exits_before_connecting
+  def test_opening_a_pdf_reports_when_java_exits_before_connecting
     with_java_launcher('exit 2') do |java_home|
       _, error, status = run_ruby({'JAVA_HOME' => java_home}, STARTUP_WITH_EXITED_HELPER)
 
@@ -103,6 +105,7 @@ class JavaHelperFailureTest < Minitest::Test
       runtime.send(:remove_const, :CONNECT_TIMEOUT)
       runtime.const_set(:CONNECT_TIMEOUT, 0.2)
       require 'fillable-pdf'
+      FillablePDF.new('test/files/filled-out.pdf')
     RUBY
     _, error, status = run_ruby({'JAVA_HOME' => java_home}, script)
 
