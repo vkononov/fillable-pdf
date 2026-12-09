@@ -72,7 +72,6 @@ Install a Java 8 or later runtime wherever the application runs. The gem bundles
 | --- | --- | --- |
 | `JAVA_HOME` | Application environment or local shell | Points to the Java installation directory. FillablePDF runs Java from its `bin` directory when set. The helper build also uses this directory. |
 | `PATH` | Application environment or local shell | Supplies `java` when `JAVA_HOME` is unset or empty. The helper build also looks here for `javac` and `jar`. |
-| `FILLABLE_PDF_MAX_HELPERS` | Application environment before loading the gem | Limits concurrent helpers to four per Ruby process by default. Set a positive integer to fit each worker's memory budget or set `unlimited` to remove the limit. |
 
 Add this line to your application's Gemfile:
 
@@ -388,7 +387,7 @@ end
 - **`FillablePDF::FieldNotFoundError`** - Raised when a field doesn't exist in the PDF
 - **`FillablePDF::InvalidArgumentError`** - Raised when invalid arguments are provided
 - **`FillablePDF::FileOperationError`** - Raised when file operations fail (file not found, cannot save, etc.)
-- **`FillablePDF::HelperLimitError`** - A `FileOperationError` raised when the configured helper limit stays full for two seconds while opening a document. Closing or saving an open document frees a slot.
+- **`FillablePDF::HelperLimitError`** - A `FileOperationError` raised when all four helper slots in a Ruby process stay occupied for two seconds while opening a document. Closing or saving an open document frees a slot.
 
 ### Common Error Scenarios
 
