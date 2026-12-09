@@ -13,6 +13,7 @@ FillablePDF is a Ruby gem for reading, filling, and flattening existing PDF form
 - [Architecture](#architecture)
 - [Known issues](#known-issues)
 - [Installation](#installation)
+- [Upgrading from 1.1.4](#upgrading-from-114)
 - [Usage](#usage)
 - [Error handling](#error-handling)
 - [Troubleshooting](#troubleshooting-issues)
@@ -98,6 +99,12 @@ In a standalone script, load the gem explicitly.
 ```ruby
 require 'fillable-pdf'
 ```
+
+## Upgrading from 1.1.4
+
+Each open PDF now holds a Java helper. A Ruby process can have four helpers at once. An open that waits two seconds without getting a slot raises `FillablePDF::HelperLimitError`. Process batches one PDF at a time and save or close each document before opening the next. In a concurrent application, bound PDF work across the whole Ruby process and release documents in an `ensure` block.
+
+Requiring the gem now needs a working `java` executable and permission to bind and connect to a local TCP port. Check those requirements in the application environment before upgrading. Helper requests have a 60-second deadline. If a request times out, the document closes and unsaved edits are lost. Reopen the PDF and reapply any unsaved edits before retrying.
 
 ## Usage
 
