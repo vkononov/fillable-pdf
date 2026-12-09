@@ -375,8 +375,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def snapshot_field_values(bridge)
-    entries = bridge.snapshot
-    unpack_field_pairs(entries) unless entries == [nil]
+    unpack_field_pairs(bridge.snapshot)
   rescue FileOperationError
     raise if bridge.closed?
 
@@ -400,14 +399,18 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   end
 
   def closed_field_value(key)
-    closed_field_values.fetch(key.to_s.to_sym) do
-      raise FieldNotFoundError, "Unknown key name `#{key}'"
+    name = key.to_s.to_sym
+    raise FieldNotFoundError, "Unknown key name `#{key}'" unless closed_field_types.key?(name)
+
+    (@closed_field_values || {}).fetch(name) do
+      raise FileOperationError, "Closed PDF field value is unavailable for `#{key}'"
     end
   end
 
   def closed_field_values
-    return @closed_field_values if @closed_field_values
-    return {} if closed_field_types.empty?
+    count = closed_field_types.size
+    return @closed_field_values if @closed_field_values&.size == count
+    return {} if count.zero?
 
     raise FileOperationError, 'Closed PDF field values are unavailable'
   end
