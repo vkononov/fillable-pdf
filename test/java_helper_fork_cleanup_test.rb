@@ -5,6 +5,7 @@ require 'rbconfig'
 class JavaHelperForkCleanupTest < Minitest::Test
   REOPEN_AFTER_ABANDONMENT = <<~'RUBY'
     source = 'test/files/filled-out.pdf'
+    existing = Array.new(3) { FillablePDF.new(source) }
     GC.disable
     documents = []
     bridge = Thread.new do
@@ -33,6 +34,7 @@ class JavaHelperForkCleanupTest < Minitest::Test
         writer.close
         abort 'Child failed' unless Process.wait2(child).last.success?
         reopened&.close
+        existing.each(&:close)
       end
     end
   RUBY
@@ -108,7 +110,7 @@ class JavaHelperForkCleanupTest < Minitest::Test
     skip 'Process forking is unavailable' unless Process.respond_to?(:fork)
 
     lib = File.expand_path('../lib', __dir__)
-    env = {'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil, 'FILLABLE_PDF_MAX_HELPERS' => '1'}
+    env = {'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil}
     output, error, status = Open3.capture3(
       env, RbConfig.ruby, '-I', lib, '-r', 'fillable-pdf', '-e', script
     )

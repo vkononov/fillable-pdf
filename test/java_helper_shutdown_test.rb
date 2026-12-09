@@ -51,6 +51,7 @@ class JavaHelperShutdownTest < Minitest::Test
     require 'fillable-pdf'
 
     source = 'test/files/filled-out.pdf'
+    existing = Array.new(3) { FillablePDF.new(source) }
     pdf = FillablePDF.new(source)
     bridge = pdf.instance_variable_get(:@bridge)
     waiter = bridge.instance_variable_get(:@runtime).instance_variable_get(:@waiter)
@@ -76,6 +77,7 @@ class JavaHelperShutdownTest < Minitest::Test
       reopened&.close
       Process.kill('KILL', waiter.pid) if waiter.alive?
       waiter.join
+      existing.each(&:close)
     end
   RUBY
 
@@ -108,7 +110,7 @@ class JavaHelperShutdownTest < Minitest::Test
 
   def run_ruby(script)
     lib = File.expand_path('../lib', __dir__)
-    environment = {'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil, 'FILLABLE_PDF_MAX_HELPERS' => '1'}
+    environment = {'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil}
     Open3.capture3(environment, RbConfig.ruby, '-I', lib, '-e', script)
   end
 end

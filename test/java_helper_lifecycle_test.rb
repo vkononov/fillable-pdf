@@ -24,6 +24,7 @@ class JavaHelperLifecycleTest < Minitest::Test
 
   CONCURRENT_OPENS = <<~RUBY
     source = 'test/files/filled-out.pdf'
+    existing = Array.new(3) { FillablePDF.new(source) }
     start = Queue.new
     attempts = Array.new(2) do
       Thread.new do
@@ -43,17 +44,19 @@ class JavaHelperLifecycleTest < Minitest::Test
     reopened = FillablePDF.new(source)
     puts reopened.field(:first_name)
     reopened.close
+    existing.each(&:close)
   RUBY
 
   WAIT_FOR_SLOT = <<~RUBY
     source = 'test/files/filled-out.pdf'
-    pdf = FillablePDF.new(source)
+    documents = Array.new(4) { FillablePDF.new(source) }
     opener = Thread.new { FillablePDF.new(source) }
     Timeout.timeout(5) { Thread.pass until opener.stop? }
-    pdf.close
+    documents.pop.close
     opened = opener.value
     puts opened.field(:first_name)
     opened.close
+    documents.each(&:close)
   RUBY
 
   OPEN_FIVE_DOCUMENTS = <<~RUBY
@@ -67,28 +70,21 @@ class JavaHelperLifecycleTest < Minitest::Test
     documents.each(&:close)
   RUBY
 
-  def test_default_configuration_limits_open_documents_to_four
-    output, error, status = require_gem(OPEN_FIVE_DOCUMENTS, limit: nil)
+  def test_limits_open_documents_to_four
+    output, error, status = require_gem(OPEN_FIVE_DOCUMENTS)
 
     assert_predicate status, :success?, error
     assert_equal "Java PDF helper limit reached (4 per Ruby process)\nTest Test Test Test\n", output
   end
 
   def test_sequential_reads_reclaim_abandoned_documents_at_the_helper_limit
-    output, error, status = require_gem(<<~RUBY, limit: nil)
+    output, error, status = require_gem(<<~RUBY)
       GC.disable
       5.times { puts FillablePDF.new('test/files/filled-out.pdf').field(:first_name) }
     RUBY
 
     assert_predicate status, :success?, error
     assert_equal "Test\n" * 5, output
-  end
-
-  def test_unlimited_configuration_allows_more_than_the_default_limit
-    output, error, status = require_gem(OPEN_FIVE_DOCUMENTS, limit: 'unlimited')
-
-    assert_predicate status, :success?, error
-    assert_equal "Test Test Test Test Test\n", output
   end
 
   def test_open_waits_for_a_busy_helper_slot
@@ -102,7 +98,7 @@ class JavaHelperLifecycleTest < Minitest::Test
     output, error, status = require_gem(CONCURRENT_OPENS)
 
     assert_predicate status, :success?, error
-    assert_equal "Java PDF helper limit reached (1 per Ruby process)\nTest\n", output
+    assert_equal "Java PDF helper limit reached (4 per Ruby process)\nTest\n", output
   end
 
   def test_closing_an_inherited_pdf_leaves_the_parent_helper_running
@@ -116,9 +112,9 @@ class JavaHelperLifecycleTest < Minitest::Test
 
   private
 
-  def require_gem(script, limit: '1')
+  def require_gem(script)
     lib = File.expand_path('../lib', __dir__)
-    environment = {'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil, 'FILLABLE_PDF_MAX_HELPERS' => limit}
+    environment = {'RUBYOPT' => nil, 'BUNDLER_SETUP' => nil}
     Open3.capture3(environment, RbConfig.ruby, '-I', lib, '-r', 'fillable-pdf', '-e', script)
   end
 end
