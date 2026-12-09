@@ -194,7 +194,7 @@ public final class FillablePdfBridge {
         }
     }
 
-    private String[] execute(String command, String[] request) throws CommandError, IllegalAccessException {
+    private String[] execute(String command, String[] request) throws CommandError {
         switch (command) {
             case "count":
                 return new String[] {Integer.toString(fields.size())};
@@ -251,25 +251,32 @@ public final class FillablePdfBridge {
         return pairs.toArray(new String[0]);
     }
 
-    private String[] snapshot(int byteLimit) throws IllegalAccessException {
+    private String[] snapshot(int byteLimit) {
         List<String> pairs = new ArrayList<>();
         int remaining = byteLimit - 4; // Status and up to two newline bytes.
         for (Map.Entry<String, PdfFormField> entry : fields.entrySet()) {
             String name = entry.getKey();
-            remaining -= wireSize(name, remaining);
-            PdfObject value = entry.getValue().getValue();
-            if (remaining < 0 || !SnapshotValue.canDecode(value, remaining)) {
-                return new String[] {null};
+            int valueBudget = remaining - wireSize(name, remaining);
+            if (valueBudget < 0) {
+                continue;
             }
 
-            String text = PdfFormField.getStringValue(value);
-            remaining -= wireSize(text, remaining);
-            if (remaining < 0) {
-                return new String[] {null};
-            }
+            try {
+                PdfObject value = entry.getValue().getValue();
+                if (!SnapshotValue.canDecode(value, valueBudget)) {
+                    continue;
+                }
 
-            pairs.add(name);
-            pairs.add(text);
+                String text = PdfFormField.getStringValue(value);
+                int nextRemaining = valueBudget - wireSize(text, valueBudget);
+                if (nextRemaining >= 0) {
+                    pairs.add(name);
+                    pairs.add(text);
+                    remaining = nextRemaining;
+                }
+            } catch (RuntimeException | IllegalAccessException unavailable) {
+                // Keep the other fields readable if iText cannot read this value.
+            }
         }
         return pairs.toArray(new String[0]);
     }
