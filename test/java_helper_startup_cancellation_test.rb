@@ -10,6 +10,7 @@ class JavaHelperStartupCancellationTest < Minitest::Test
 
     java_home = ENV['JAVA_HOME']
     source = 'test/files/filled-out.pdf'
+    existing = Array.new(3) { FillablePDF.new(source) }
     spawned = Queue.new
     resume = Queue.new
     Process.singleton_class.prepend(Module.new do
@@ -47,6 +48,7 @@ class JavaHelperStartupCancellationTest < Minitest::Test
       resume << true
       opener&.join
       replacement&.close
+      existing.each(&:close)
       if pid
         Process.kill('KILL', pid)
         Process.wait(pid)
@@ -56,7 +58,7 @@ class JavaHelperStartupCancellationTest < Minitest::Test
 
   def test_cancelling_startup_reaps_the_launcher_and_releases_capacity
     with_paused_launcher do |java_home|
-      environment = {'PAUSED_JAVA_HOME' => java_home, 'FILLABLE_PDF_MAX_HELPERS' => '1'}
+      environment = {'PAUSED_JAVA_HOME' => java_home}
       output, error, status = run_ruby(environment, CANCEL_DURING_STARTUP)
 
       assert_predicate status, :success?, error
