@@ -31,7 +31,7 @@ flowchart LR
     Gem -->|Atomic replacement| Destination[Destination PDF]
 ```
 
-Ruby and the helper exchange commands and PDF data over a mutually authenticated connection on `127.0.0.1`. The environment must allow local TCP connections on ephemeral ports. Ruby checks that connection when the gem loads. After opening a document, each helper request has a 60-second deadline, including the transfer of saved PDF bytes. A timeout during a read, edit, or save closes the document and raises `FillablePDF::FileOperationError`. The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).
+Ruby and the helper exchange commands and PDF data over a mutually authenticated connection on `127.0.0.1`. The environment must allow local TCP connections on ephemeral ports when opening a PDF. After opening a document, each helper request has a 60-second deadline, including the transfer of saved PDF bytes. A timeout during a read, edit, or save closes the document and raises `FillablePDF::FileOperationError`. The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).
 
 ## Known Issues
 
@@ -91,7 +91,7 @@ Or install it yourself as:
 gem install fillable-pdf
 ```
 
-FillablePDF checks Java as soon as the gem is required. With the Gemfile entry above, Rails loads the gem and reports any Java setup error during boot. If you use `require: false`, add an explicit require during boot to keep that check.
+FillablePDF starts Java when you open a PDF. If the helper cannot start, opening the document raises `FillablePDF::JavaRuntimeError`.
 
 In a standalone script, load the gem explicitly.
 
@@ -383,7 +383,7 @@ end
 ### Error Classes
 
 - **`FillablePDF::Error`** - Base class for all gem errors
-- **`FillablePDF::JavaRuntimeError`** - Raised when the gem loads and the Java helper cannot start
+- **`FillablePDF::JavaRuntimeError`** - A `FileOperationError` raised when opening a PDF cannot start its Java helper
 - **`FillablePDF::FieldNotFoundError`** - Raised when a field doesn't exist in the PDF
 - **`FillablePDF::InvalidArgumentError`** - Raised when invalid arguments are provided
 - **`FillablePDF::FileOperationError`** - Raised when file operations fail (file not found, cannot save, etc.)
@@ -408,7 +408,7 @@ pdf.set_field(:name, 'test') # raises FileOperationError
 
 ## Deployment
 
-Make Java available to the application in each environment where FillablePDF loads, including during Rails boot. Puma and Passenger can preload the gem before forking workers. Open each PDF in the worker that uses it.
+Make Java available in each application environment that opens PDFs. Puma and Passenger can preload the gem before forking workers. Open each PDF in the worker that uses it.
 
 ### Heroku
 

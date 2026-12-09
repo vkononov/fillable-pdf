@@ -150,11 +150,6 @@ public final class FillablePdfBridge {
 
         FillablePdfBridge bridge;
         try {
-            if ("check".equals(open)) {
-                check();
-                reply(output, "ok");
-                return;
-            }
             bridge = new FillablePdfBridge(decode(open));
             reply(output, "ok");
         } catch (Exception error) {
@@ -185,13 +180,6 @@ public final class FillablePdfBridge {
             if (saving) {
                 return;
             }
-        }
-    }
-
-    private static void check() {
-        try (PdfDocument check = new PdfDocument(new PdfWriter(new ByteArrayOutputStream()))) {
-            check.addNewPage();
-            PdfAcroForm.getAcroForm(check, true);
         }
     }
 

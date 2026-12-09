@@ -162,8 +162,6 @@ class FillablePDF
         end
       end
       @io
-    rescue HelperTimeout => e
-      raise FileOperationError, e.message
     end
 
     def close(force: false)
@@ -264,23 +262,11 @@ class FillablePDF
       'file' => FileOperationError
     }.freeze
 
-    def self.verify_runtime!
-      new.close
-    rescue FileOperationError, IOError, SocketError, SystemCallError => e
-      raise JavaRuntimeError, 'FillablePDF requires a working Java 8 or later runtime. ' \
-                              "Set JAVA_HOME to its installation directory or put java on PATH.\n" \
-                              "Java helper startup check failed: #{e.message}"
-    end
-
-    def initialize(path = nil)
+    def initialize(path)
       @lock = Monitor.new
       @runtime = JavaRuntime.new
-      @io = @runtime.connect
-      if path
-        exchange(encode(path))
-      else
-        exchange('check', timeout: JavaRuntime::CONNECT_TIMEOUT)
-      end
+      @io = connect
+      exchange(encode(path))
       opened = true
     ensure
       @runtime&.close(force: true) unless opened
@@ -325,6 +311,15 @@ class FillablePDF
 
     private
 
+    def connect
+      @runtime.connect
+    rescue HelperLimitError
+      raise
+    rescue HelperTimeout, FileOperationError, IOError, SocketError, SystemCallError => e
+      raise JavaRuntimeError, 'Unable to start the Java PDF helper. FillablePDF requires Java 8 or later. ' \
+                              "Set JAVA_HOME to its installation directory or put java on PATH.\n#{e.message}"
+    end
+
     def inherited?
       @runtime.owner_pid != Process.pid
     end
@@ -334,8 +329,8 @@ class FillablePDF
       [value.encode(Encoding::UTF_8)].pack('m0')
     end
 
-    def exchange(line, output = nil, timeout: REQUEST_TIMEOUT, reply_limit: nil)
-      status, values = Timeout.timeout(timeout, HelperTimeout, 'The Java PDF helper did not respond in time') do
+    def exchange(line, output = nil, reply_limit: nil)
+      status, values = Timeout.timeout(REQUEST_TIMEOUT, HelperTimeout, 'The Java PDF helper did not respond in time') do
         transmit(line, output, reply_limit)
       end
       complete = true
