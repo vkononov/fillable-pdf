@@ -286,14 +286,15 @@ class FillablePDF
       @runtime&.close(force: true) unless opened
     end
 
-    def request(command, *arguments, output: nil, reply_limit: nil)
+    def request(command, *arguments, output: nil, reply_limit: nil, encoded_image: nil)
       raise FileOperationError, 'The Java PDF helper belongs to another process' if inherited?
 
       @lock.synchronize do
         raise FileOperationError, 'The Java PDF helper is closed' if closed?
 
-        line = ([command] + arguments.map { |argument| encode(argument) }).join("\t")
-        exchange(line, output, reply_limit: reply_limit)
+        tokens = [command] + arguments.map { |argument| encode(argument) }
+        tokens << encoded_image if encoded_image
+        exchange(tokens.join("\t"), output, reply_limit: reply_limit)
       end
     end
 
