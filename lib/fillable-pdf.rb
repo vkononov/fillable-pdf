@@ -3,7 +3,6 @@ require_relative 'fillable-pdf/field'
 require 'tempfile'
 
 class FillablePDF # rubocop:disable Metrics/ClassLength
-  JavaBridge.verify_runtime!
   ##
   # Opens a given fillable-pdf PDF file and prepares it for modification.
   #
@@ -301,7 +300,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     bridge.release_with(@helper_owner)
     opened = true
     bridge
-  rescue HelperLimitError
+  rescue HelperLimitError, JavaRuntimeError
     raise
   rescue StandardError => e
     handle_pdf_open_error(e)
