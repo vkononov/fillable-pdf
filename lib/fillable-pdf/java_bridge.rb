@@ -12,16 +12,22 @@ class FillablePDF
     CLASSPATH = File.expand_path('../../ext/*', __dir__)
     MAIN_CLASS = 'FillablePdfBridge'
 
-    # Default cap on live Java helpers per Ruby process. FILLABLE_PDF_MAX_HELPERS overrides it.
-    DEFAULT_HELPER_LIMIT = 4
+    # Each open PDF keeps a JVM alive. Four slots allow two concurrent tasks
+    # to open a pair of PDFs each while bounding JVM overhead per Ruby worker.
+    MAX_HELPERS = 4
 
-    # Seconds to wait for a helper slot before raising HelperLimitError.
+    # Two seconds covers the helper's one-second graceful shutdown window
+    # and leaves time for a waiting open to pick up the slot. Raise
+    # HelperLimitError if the worker is still at capacity.
     SLOT_TIMEOUT = 2
 
-    # Seconds between checks for a free helper slot.
+    # Each free-slot check takes the shared spawn lock. A 50 ms sleep limits
+    # each waiter to about 20 checks per second while keeping slot reuse prompt.
     SLOT_POLL_INTERVAL = 0.05
 
-    # Minimum seconds between forced garbage collections to reclaim abandoned PDFs.
+    # An abandoned PDF can occupy a slot until Ruby collects it. Limit forced
+    # collections to once a second per process to reduce GC pauses while
+    # leaving time for a second collection during the two-second wait.
     SLOT_COLLECTION_INTERVAL = 1
 
     SPAWN_LOCK = Mutex.new
@@ -47,16 +53,13 @@ class FillablePDF
       private
 
       def spawn_with_limit(reader, &register)
-        limit = helper_limit
-        return start(reader, &register) unless limit
-
         deadline = monotonic_time + SLOT_TIMEOUT
         loop do
-          waiter = try_spawn(reader, limit, &register)
+          waiter = try_spawn(reader, &register)
           return waiter if waiter
 
           GC.start if reserve_collection(deadline)
-          wait_for_slot(deadline, limit)
+          wait_for_slot(deadline)
         end
       end
 
@@ -86,11 +89,11 @@ class FillablePDF
         nil
       end
 
-      def try_spawn(reader, limit)
+      def try_spawn(reader)
         SPAWN_LOCK.synchronize do
           @helpers ||= []
           @helpers.select!(&:alive?)
-          return if @helpers.size >= limit
+          return if @helpers.size >= MAX_HELPERS
 
           start(reader) do |waiter|
             @helpers << waiter
@@ -110,9 +113,11 @@ class FillablePDF
         end
       end
 
-      def wait_for_slot(deadline, limit)
+      def wait_for_slot(deadline)
         remaining = deadline - monotonic_time
-        raise HelperLimitError, "Java PDF helper limit reached (#{limit} per Ruby process)" unless remaining.positive?
+        unless remaining.positive?
+          raise HelperLimitError, "Java PDF helper limit reached (#{MAX_HELPERS} per Ruby process)"
+        end
 
         sleep [remaining, SLOT_POLL_INTERVAL].min
       end
@@ -126,17 +131,6 @@ class FillablePDF
         executable = File::ALT_SEPARATOR ? 'java.exe' : 'java'
         executable = File.expand_path("bin/#{executable}", java_home) unless java_home.nil? || java_home.empty?
         [executable, '-cp', CLASSPATH, MAIN_CLASS]
-      end
-
-      def helper_limit
-        return @helper_limit if defined?(@helper_limit)
-
-        value = ENV.fetch('FILLABLE_PDF_MAX_HELPERS', DEFAULT_HELPER_LIMIT.to_s)
-        unless value == 'unlimited' || value.match?(/\A[1-9][0-9]*\z/)
-          raise JavaRuntimeError, 'FILLABLE_PDF_MAX_HELPERS must be a positive integer or unlimited'
-        end
-
-        @helper_limit = value == 'unlimited' ? nil : value.to_i
       end
     end
   end
