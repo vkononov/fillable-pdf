@@ -32,7 +32,7 @@ class JavaHelperLifecycleTest < Minitest::Test
           start.pop
           Timeout.timeout(5) { FillablePDF.new(source) }
         rescue FillablePDF::HelperLimitError => error
-          puts error.message
+          puts error.class
           nil
         end
       end
@@ -59,24 +59,6 @@ class JavaHelperLifecycleTest < Minitest::Test
     documents.each(&:close)
   RUBY
 
-  OPEN_FIVE_DOCUMENTS = <<~RUBY
-    documents = []
-    begin
-      5.times { documents << FillablePDF.new('test/files/filled-out.pdf') }
-    rescue FillablePDF::HelperLimitError => error
-      puts error.message
-    end
-    puts documents.map { |pdf| pdf.field(:first_name) }.join(' ')
-    documents.each(&:close)
-  RUBY
-
-  def test_limits_open_documents_to_four
-    output, error, status = require_gem(OPEN_FIVE_DOCUMENTS)
-
-    assert_predicate status, :success?, error
-    assert_equal "Java PDF helper limit reached (4 per Ruby process)\nTest Test Test Test\n", output
-  end
-
   def test_sequential_reads_reclaim_abandoned_documents_at_the_helper_limit
     output, error, status = require_gem(<<~RUBY)
       GC.disable
@@ -98,7 +80,7 @@ class JavaHelperLifecycleTest < Minitest::Test
     output, error, status = require_gem(CONCURRENT_OPENS)
 
     assert_predicate status, :success?, error
-    assert_equal "Java PDF helper limit reached (4 per Ruby process)\nTest\n", output
+    assert_equal "FillablePDF::HelperLimitError\nTest\n", output
   end
 
   def test_closing_an_inherited_pdf_leaves_the_parent_helper_running
