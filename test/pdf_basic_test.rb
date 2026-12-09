@@ -47,8 +47,19 @@ class PdfBasicTest < PdfTestBase
     assert_includes @pdf.values, 'Test'
   end
 
-  def test_that_a_file_can_be_closed
+  def test_close_discards_unsaved_edits
+    @pdf.set_field(:first_name, 'Unsaved')
+
     assert @pdf.close
+    assert_raises(FillablePDF::FileOperationError) { @pdf.field(:first_name) }
+    assert FileUtils.compare_file(@original_pdf, @temp_pdf.path)
+  end
+
+  def test_editing_a_returned_type_does_not_change_closed_document_metadata
+    @pdf.close
+    @pdf.field_type(:first_name).replace('/Btn')
+
+    assert_equal FillablePDF::Field::TEXT, @pdf.field_type(:first_name)
   end
 
   def test_open_encrypted_pdf
