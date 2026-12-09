@@ -16,7 +16,7 @@ class JavaHelperFailureTest < Minitest::Test
     require 'fillable-pdf'
   RUBY
 
-  SAVE_WITH_PAUSED_HELPER = <<~RUBY
+  SAVE_WITH_PAUSED_METADATA_REQUEST = <<~RUBY
     require 'fillable-pdf'
 
     source = 'test/files/filled-out.pdf'
@@ -73,10 +73,10 @@ class JavaHelperFailureTest < Minitest::Test
     end
   end
 
-  def test_saving_times_out_when_java_stops_responding
+  def test_saving_times_out_when_java_cannot_read_metadata
     skip 'Process suspension is unavailable' unless Signal.list.key?('STOP')
 
-    output, error, status = run_ruby({}, SAVE_WITH_PAUSED_HELPER)
+    output, error, status = run_ruby({}, SAVE_WITH_PAUSED_METADATA_REQUEST)
 
     assert_predicate status, :success?, error
     assert_equal "Previous contents\n", output
