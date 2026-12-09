@@ -11,10 +11,19 @@ class FillablePDF
   class JavaHelpers
     CLASSPATH = File.expand_path('../../ext/*', __dir__)
     MAIN_CLASS = 'FillablePdfBridge'
+
+    # Default cap on live Java helpers per Ruby process. FILLABLE_PDF_MAX_HELPERS overrides it.
     DEFAULT_HELPER_LIMIT = 4
+
+    # Seconds to wait for a helper slot before raising HelperLimitError.
     SLOT_TIMEOUT = 2
+
+    # Seconds between checks for a free helper slot.
     SLOT_POLL_INTERVAL = 0.05
+
+    # Minimum seconds between forced garbage collections to reclaim abandoned PDFs.
     SLOT_COLLECTION_INTERVAL = 1
+
     SPAWN_LOCK = Mutex.new
 
     class << self
