@@ -51,14 +51,17 @@ class PdfBasicTest < PdfTestBase
     @pdf.set_field(:first_name, 'Unsaved')
 
     assert @pdf.close
-    assert_raises(FillablePDF::FileOperationError) { @pdf.field(:first_name) }
+    assert_equal 'Unsaved', @pdf.field(:first_name)
     assert FileUtils.compare_file(@original_pdf, @temp_pdf.path)
   end
 
-  def test_editing_a_returned_type_does_not_change_closed_document_metadata
+  def test_editing_returned_strings_does_not_change_closed_document_fields
     @pdf.close
+    @pdf.field(:first_name).replace('Edited directly')
+    @pdf.fields.fetch(:first_name).replace('Edited through fields')
     @pdf.field_type(:first_name).replace('/Btn')
 
+    assert_equal 'Test', @pdf.field(:first_name)
     assert_equal FillablePDF::Field::TEXT, @pdf.field_type(:first_name)
   end
 

@@ -52,6 +52,7 @@ class PdfSaveTest < PdfTestBase
     reloaded_pdf = FillablePDF.new(@tmp)
     assert_raises(FillablePDF::FieldNotFoundError) { reloaded_pdf.field(:first_name) }
     assert_equal 0, reloaded_pdf.field_count
+    assert_equal 'Flattened Name', @pdf.field(:first_name)
   ensure
     reloaded_pdf&.close
   end

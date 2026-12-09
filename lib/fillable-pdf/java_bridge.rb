@@ -257,6 +257,7 @@ class FillablePDF
 
   class JavaBridge
     REQUEST_TIMEOUT = 60
+    SNAPSHOT_BYTE_LIMIT = 1024 * 1024
     ERROR_CLASSES = {
       'missing' => FieldNotFoundError,
       'invalid' => InvalidArgumentError,
@@ -285,15 +286,19 @@ class FillablePDF
       @runtime&.close(force: true) unless opened
     end
 
-    def request(command, *arguments, output: nil)
+    def request(command, *arguments, output: nil, reply_limit: nil)
       raise FileOperationError, 'The Java PDF helper belongs to another process' if inherited?
 
       @lock.synchronize do
         raise FileOperationError, 'The Java PDF helper is closed' if closed?
 
         line = ([command] + arguments.map { |argument| encode(argument) }).join("\t")
-        exchange(line, output)
+        exchange(line, output, reply_limit: reply_limit)
       end
+    end
+
+    def snapshot
+      request('snapshot', SNAPSHOT_BYTE_LIMIT.to_s, reply_limit: SNAPSHOT_BYTE_LIMIT)
     end
 
     def release_with(owner)
@@ -328,9 +333,9 @@ class FillablePDF
       [value.encode(Encoding::UTF_8)].pack('m0')
     end
 
-    def exchange(line, output = nil, timeout: REQUEST_TIMEOUT)
+    def exchange(line, output = nil, timeout: REQUEST_TIMEOUT, reply_limit: nil)
       status, values = Timeout.timeout(timeout, HelperTimeout, 'The Java PDF helper did not respond in time') do
-        transmit(line, output)
+        transmit(line, output, reply_limit)
       end
       complete = true
       return values if status == 'ok'
@@ -344,15 +349,15 @@ class FillablePDF
       @runtime.close(force: true) unless complete
     end
 
-    def transmit(line, output)
+    def transmit(line, output, reply_limit)
       @io.write("#{line}\n")
-      status, values = read_reply
+      status, values = read_reply(reply_limit)
       copy_pdf(output, values.first) if status == 'ok' && output
       [status, values]
     end
 
-    def read_reply
-      reply = @io.gets("\n")
+    def read_reply(limit)
+      reply = limit ? @io.gets("\n", limit) : @io.gets("\n")
       raise FileOperationError, 'The Java PDF helper ended unexpectedly' unless reply&.end_with?("\n")
 
       status, *tokens = reply.sub(/\r?\n\z/, '').split("\t", -1)

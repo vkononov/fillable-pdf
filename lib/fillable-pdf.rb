@@ -53,7 +53,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def field(key)
     bridge = @bridge
-    raise FileOperationError, 'Closed PDF field values are unavailable' unless bridge
+    return closed_field_value(key).dup unless bridge
 
     bridge.request('value', key.to_s).first
   end
@@ -79,7 +79,7 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def fields
     bridge = @bridge
-    return closed_field_values unless bridge
+    return closed_field_values.transform_values(&:dup) unless bridge
 
     unpack_field_pairs(bridge.request('fields'))
   end
@@ -371,6 +371,16 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
 
   def cache_closed_fields(bridge)
     @closed_field_types = unpack_field_pairs(bridge.request('metadata'))
+    @closed_field_values = snapshot_field_values(bridge)
+  end
+
+  def snapshot_field_values(bridge)
+    entries = bridge.snapshot
+    unpack_field_pairs(entries) unless entries == [nil]
+  rescue FileOperationError
+    raise if bridge.closed?
+
+    nil
   end
 
   def unpack_field_pairs(entries)
@@ -389,7 +399,14 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     end
   end
 
+  def closed_field_value(key)
+    closed_field_values.fetch(key.to_s.to_sym) do
+      raise FieldNotFoundError, "Unknown key name `#{key}'"
+    end
+  end
+
   def closed_field_values
+    return @closed_field_values if @closed_field_values
     return {} if closed_field_types.empty?
 
     raise FileOperationError, 'Closed PDF field values are unavailable'

@@ -53,6 +53,7 @@ class PdfAtomicSaveTest < PdfTestBase
     reopened = FillablePDF.new(@tmp)
 
     assert_equal 'Test', reopened.field(:first_name)
+    assert_equal reopened.field(:first_name), @pdf.field(:first_name)
   ensure
     reopened&.close
   end
