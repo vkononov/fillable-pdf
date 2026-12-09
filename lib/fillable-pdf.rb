@@ -135,11 +135,12 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
   #
   def set_image_base64(key, base64_image_data)
     bridge = ensure_document_open
-    unless base64_image_data.is_a?(String) && base64_image_data.ascii_only?
+    unless base64_image_data.is_a?(String) && base64_image_data.ascii_only? &&
+           %r{\A[A-Za-z0-9+/=]*\z}.match?(base64_image_data)
       raise InvalidArgumentError, 'Invalid base64 data'
     end
 
-    place_image(bridge, 'image_base64', key, base64_image_data)
+    place_image(bridge, 'image_base64', key, encoded_image: base64_image_data)
   end
 
   ##
@@ -316,8 +317,8 @@ class FillablePDF # rubocop:disable Metrics/ClassLength
     raise FileOperationError, "Unable to resolve file <#{file_path}>: #{e.message}"
   end
 
-  def place_image(bridge, command, key, data)
-    bridge.request(command, key.to_s, data)
+  def place_image(bridge, command, key, *arguments, **options)
+    bridge.request(command, key.to_s, *arguments, **options)
     self
   rescue FieldNotFoundError => e
     raise FileOperationError, "Failed to set image for field '#{key}': #{e.message}"

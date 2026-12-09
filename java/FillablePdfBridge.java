@@ -163,7 +163,8 @@ public final class FillablePdfBridge {
             String command = request[0];
             boolean saving = "save".equals(command);
             try {
-                for (int i = 1; i < request.length; i++) {
+                int textEnd = "image_base64".equals(command) ? request.length - 1 : request.length;
+                for (int i = 1; i < textEnd; i++) {
                     request[i] = decode(request[i]);
                 }
                 reply(output, "ok", bridge.execute(command, request));
