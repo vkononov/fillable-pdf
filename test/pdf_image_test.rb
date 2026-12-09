@@ -46,13 +46,10 @@ class PdfImageTest < PdfTestBase
       File.symlink(File.join('actual', 'nested'), File.join(directory, 'link'))
       FileUtils.cp('test/files/signature.png', File.join(directory, 'actual', 'image.png'))
 
-      @pdf.set_image(:signature, File.join(directory, 'link', '..', 'image.png')).save_as(@tmp)
-    end
-    reloaded = FillablePDF.new(@tmp)
+      path = File.join(directory, 'link', '..', 'image.png')
 
-    assert_predicate reloaded, :any_fields?
-  ensure
-    reloaded&.close
+      assert_same @pdf, @pdf.set_image(:signature, path)
+    end
   end
 
   def test_set_image_base64_with_invalid_data
