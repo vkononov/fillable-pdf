@@ -307,37 +307,47 @@ An instance of `FillablePDF` has the following methods at its disposal:
     ```
 
 * `save(flatten: false)`
-    *Overwrites the previously opened PDF document and flattens it if requested.*
+    *Overwrites the source PDF and closes the document.*
 
     ```ruby
     pdf.save
-    # result: document is saved without flattening
+    ```
+
+    To flatten the form when saving, use `flatten: true` on an open document.
+
+    ```ruby
+    pdf = FillablePDF.new('input.pdf')
     pdf.save(flatten: true)
-    # result: document is saved with flattening
     ```
 
 * `save_as(file_path, flatten: false)`
-    *Saves the filled out PDF document in a given path and flattens it if requested. If the path matches the current file, calls save() instead.*
+    *Saves the PDF to the given path and closes the document. You can use the source path here too.*
 
     ```ruby
     pdf.save_as('output.pdf')
-    # result: document is saved in a given path without flattening
-    pdf.save_as('output.pdf', flatten: true)
-    # result: document is saved in a given path with flattening
     ```
 
-    **NOTE:** Saving the file automatically closes the input file, so you would need to reinitialize the `FillablePDF` class before making any more changes or saving another copy.
+    To save another copy or make more edits, open a new `FillablePDF` instance. For example, you can open the saved copy and flatten it.
+
+    ```ruby
+    pdf = FillablePDF.new('output.pdf')
+    pdf.save_as('output.flat.pdf', flatten: true)
+    ```
 
     Field names, counts, and types remain available after saving or closing if the helper could read them. Field values also remain available when their raw and decoded representations fit the 1 MiB encoded snapshot budget. Use `field` to read an individual retained value even if other values could not be retained. Read stream-backed or oversized values while the document is open. On a closed document, reading an unavailable value with `field` or requesting all values with `fields` or `values` when any are unavailable raises `FillablePDF::FileOperationError`.
 
 * `save_as!(file_path, flatten: false)`
-    *Saves the filled out PDF document in a given path and flattens it if requested. Raises an error if the path matches the current file (use save() instead).*
+    *Works like `save_as` and raises `FillablePDF::InvalidArgumentError` if the destination refers to the source file. Use `save` to overwrite the source.*
 
     ```ruby
     pdf.save_as!('output.pdf')
-    # result: document is saved in a new path
-    pdf.save_as!(pdf.path)
-    # raises InvalidArgumentError
+    ```
+
+    This call raises `FillablePDF::InvalidArgumentError`.
+
+    ```ruby
+    pdf = FillablePDF.new('input.pdf')
+    pdf.save_as!('input.pdf')
     ```
 
 * `close`
@@ -408,15 +418,14 @@ pdf.set_field(:name, 'test') # raises FileOperationError
 
 ## Deployment
 
-Make Java available in each application environment that opens PDFs. Puma and Passenger can preload the gem before forking workers. Open each PDF in the worker that uses it.
+Make Java available in each application environment that opens PDFs. Puma and Passenger can preload the gem before forking workers. Open each PDF in the worker that uses it, because a live `FillablePDF` instance belongs to the process that opened it.
 
 ### Heroku
 
-Add the JVM buildpack before the Ruby buildpack to provide the Java runtime.
+For an existing Heroku Ruby app using [classic buildpacks](https://devcenter.heroku.com/articles/managing-buildpacks#add-multiple-buildpacks), insert the JVM buildpack first to provide the Java runtime. Keep the Ruby buildpack last.
 
 ```bash
-heroku buildpacks:add heroku/jvm
-heroku buildpacks:add heroku/ruby
+heroku buildpacks:add --index 1 heroku/jvm
 ```
 
 ## Example
