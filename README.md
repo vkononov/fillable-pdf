@@ -11,7 +11,6 @@
 FillablePDF is a Ruby gem for reading, filling, and flattening existing PDF forms. Ruby provides the public API and starts a Java helper for each open document. The helper uses the bundled iText JARs for PDF operations.
 
 - [Architecture](#architecture)
-- [Known issues](#known-issues)
 - [Installation](#installation)
 - [Usage](#usage)
 - [Error handling](#error-handling)
@@ -32,11 +31,6 @@ flowchart LR
 ```
 
 Ruby and the helper exchange commands and PDF data over a mutually authenticated connection on `127.0.0.1`. The environment must allow local TCP connections on ephemeral ports when opening a PDF. After opening a document, each helper request has a 60-second deadline, including the transfer of saved PDF bytes. A timeout during a read, edit, or save closes the document and raises `FillablePDF::FileOperationError`. The helper keeps changes in memory until you save. Close the document when you're done to release the Java process. Ruby and Java versions covered by CI are listed in the [test matrix](.github/workflows/test.yml).
-
-## Known Issues
-
-1. Read-only, write-protected or encrypted PDF files are currently not supported.
-2. Adobe generated field arrays (i.e. fields with names such as `array.0` or `array.1.0`) are not supported.
 
 ## Troubleshooting Issues
 
