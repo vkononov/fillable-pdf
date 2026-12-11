@@ -420,8 +420,6 @@ pdf.set_field(:name, 'test') # raises FileOperationError
 
 Make Java available in each application environment that opens PDFs. Puma and Passenger can preload the gem before forking workers. Open each PDF in the worker that uses it, because a live `FillablePDF` instance belongs to the process that opened it.
 
-FillablePDF 2.0 starts a separate Java process when a PDF opens. If you disabled Puma workers to avoid the [RJB forking issue](https://github.com/arton/rjb/issues/88), you can re-enable them after upgrading.
-
 ### Heroku
 
 For an existing Heroku Ruby app using [classic buildpacks](https://devcenter.heroku.com/articles/managing-buildpacks#add-multiple-buildpacks), insert the JVM buildpack first to provide the Java runtime. Keep the Ruby buildpack last.
