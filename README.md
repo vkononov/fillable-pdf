@@ -35,7 +35,8 @@ Ruby and the helper exchange commands and PDF data over a mutually authenticated
 
 ## Known Issues
 
-FillablePDF cannot open PDFs that require a password to read or edit.
+1. Read-only, write-protected or encrypted PDF files are currently not supported.
+2. Adobe generated field arrays (i.e. fields with names such as `array.0` or `array.1.0`) are not supported.
 
 ## Troubleshooting Issues
 
