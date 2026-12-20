@@ -40,14 +40,29 @@ jobs:
       - name: Run tests
         run: bundle exec rake test
 
-  # Single stable status check that summarises the whole matrix above, so
-  # branch protection can require one name ("Test") instead of every cell.
+  macos-helper-lifecycle:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+          bundler-cache: true
+      - name: Test helper shutdown
+        run: bundle exec rake test TEST=test/java_helper_shutdown_test.rb
+
+  # Single stable status check that summarises the test jobs above, so
+  # branch protection can require one name ("Test") instead of every job.
   test-result:
     name: Test
     if: always()
-    needs: test
+    needs: [test, macos-helper-lifecycle]
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if any matrix job did not succeed
-        if: needs.test.result != 'success'
+      - name: Fail if any test job did not succeed
+        if: needs.test.result != 'success' || needs.macos-helper-lifecycle.result != 'success'
         run: exit 1
